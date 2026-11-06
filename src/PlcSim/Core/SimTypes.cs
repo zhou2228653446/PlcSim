@@ -56,6 +56,19 @@ public sealed class AddressTemplateConfig
     public int Scale { get; set; } = 1;
 }
 
+/// <summary>一台虚拟 PLC 的完整配置：协议、区容量、原生地址模板、按设备的点位映射。</summary>
+public sealed class DeviceConfig
+{
+    public string Protocol { get; set; } = "";
+    public int Port { get; set; }
+    public Dictionary<string, int> Areas { get; set; } = new();
+    public string DefaultArea { get; set; } = "DM";
+    public string AddressTemplate { get; set; } = "D{0}";
+    public int AddressScale { get; set; } = 1;
+    public WordByteOrder Order { get; set; } = WordByteOrder.BigEndian;
+    public Dictionary<string, string> PointMap { get; set; } = new();
+}
+
 /// <summary>用户自定义的监视点位（不参与行为引擎，只读展示）。</summary>
 public sealed class CustomPointConfig
 {
@@ -96,6 +109,9 @@ public sealed class SimConfig
     public Dictionary<string, AdapterOptions> Protocols { get; set; } = new();
     public Dictionary<string, AddressTemplateConfig> AddressTemplates { get; set; } = new();
     public List<CustomPointConfig> CustomPoints { get; set; } = new();
+
+    /// <summary>按设备分开管理；不配置时自动退化为单设备兼容模式。</summary>
+    public Dictionary<string, DeviceConfig> Devices { get; set; } = new();
     public BehaviorOptions Behavior { get; set; } = new();
 }
 

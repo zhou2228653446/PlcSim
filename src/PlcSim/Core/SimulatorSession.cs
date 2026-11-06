@@ -53,6 +53,7 @@ public sealed class SimulatorSession : IDisposable
 {
     private readonly List<IPlcAdapter> _adapters = new();
     private readonly List<ProtocolRow> _rows = new();
+    private readonly Dictionary<string, PlcDevice> _devices = new(StringComparer.OrdinalIgnoreCase);
     private PlcMemory? _memory;
     private BehaviorEngine? _behavior;
     private bool _behaviorPaused;
@@ -62,6 +63,7 @@ public sealed class SimulatorSession : IDisposable
     public SimConfig Config { get; }
     public IReadOnlyList<ProtocolRow> Rows => _rows;
     public IReadOnlyList<IPlcAdapter> Adapters => _adapters;
+    public IReadOnlyDictionary<string, PlcDevice> Devices => _devices;
     public PlcMemory Memory => _memory ??= new PlcMemory(65536);
     public BehaviorEngine? Behavior => _behavior;
     public bool IsRunning => _adapters.Any(a => a.IsStarted);
@@ -83,7 +85,89 @@ public sealed class SimulatorSession : IDisposable
                 Enabled = opt?.Enabled ?? false
             });
         }
+        BuildDevices();
     }
+
+    /// <summary>
+    /// 按配置构建每台 PLC 的独立地址空间。没有 Devices 段时退化为单设备兼容模式
+    /// （旧的全局 D 区点位照旧可用），保证既有配置 / 脚本 / 自检不破。
+    /// </summary>
+    private void BuildDevices()
+    {
+        if (Config.Devices.Count == 0)
+        {
+            var legacy = new PlcDevice
+            {
+                Key = "default",
+                ProtocolKey = Config.Primary,
+                Space = new DeviceAddressSpace(new Dictionary<string, int> { ["DM"] = 65536 }),
+                AddressTemplate = "D{0}",
+                DefaultArea = "DM"
+            };
+            var points = Config.Behavior.Points;
+            foreach (var property in typeof(BehaviorPoints).GetProperties())
+                if (property.PropertyType == typeof(int))
+                    legacy.PointMap[property.Name] = PlcAddress.Parse($"D{(int)property.GetValue(points)!}");
+            _devices["default"] = legacy;
+            return;
+        }
+
+        foreach (var (key, cfg) in Config.Devices)
+        {
+            var device = new PlcDevice
+            {
+                Key = key,
+                ProtocolKey = cfg.Protocol,
+                Space = new DeviceAddressSpace(cfg.Areas) { Order = cfg.Order },
+                AddressTemplate = cfg.AddressTemplate,
+                AddressScale = cfg.AddressScale,
+                DefaultArea = cfg.DefaultArea
+            };
+            foreach (var (point, address) in cfg.PointMap)
+                device.PointMap[point] = PlcAddress.Parse(address);
+            _devices[key] = device;
+        }
+    }
+
+    public PlcDevice? GetDevice(string? key = null)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return _devices.Values.FirstOrDefault();
+        return _devices.TryGetValue(key, out var device) ? device : null;
+    }
+
+    /// <summary>按设备读：先从该设备自己的协议数据池回读，再读独立地址空间。</summary>
+    public ushort DeviceRead(string? deviceKey, string pointOrAddress)
+    {
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"未知设备 {deviceKey}");
+        device.PullFromAdapter(pointOrAddress);
+        return device.ReadWord(pointOrAddress);
+    }
+
+    /// <summary>按设备写：只写该设备自己的地址空间与协议数据池，不再广播到其它协议。</summary>
+    public void DeviceWrite(string? deviceKey, string pointOrAddress, ushort value)
+    {
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"未知设备 {deviceKey}");
+        device.WriteWord(pointOrAddress, value);
+    }
+
+    public string DevicesJson() => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        total = _devices.Count,
+        devices = _devices.Values.Select(d => new
+        {
+            key = d.Key,
+            protocol = d.ProtocolKey,
+            defaultArea = d.DefaultArea,
+            addressTemplate = d.AddressTemplate,
+            areas = d.Space.Areas,
+            bound = d.Adapter is not null && d.Adapter.IsStarted,
+            points = d.Points.Select(p => new { name = p.Key, address = p.Value.Raw, area = p.Value.Area, offset = p.Value.Offset, kind = p.Value.Kind.ToString() })
+        })
+    }, new System.Text.Json.JsonSerializerOptions
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
 
     /// <summary>从输出目录向上找源码里的 config/simconfig.json，保证 UI 里保存能写回工程配置。</summary>
     public static string ResolveConfigPath()
@@ -108,7 +192,11 @@ public sealed class SimulatorSession : IDisposable
             return fallback;
         }
         return JsonSerializer.Deserialize<SimConfig>(File.ReadAllText(path),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new SimConfig();
+            new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+            }) ?? new SimConfig();
     }
 
     public SimResult Start()
@@ -150,6 +238,12 @@ public sealed class SimulatorSession : IDisposable
 
         if (_adapters.Count == 0) return SimResult.Fail("没有任何协议启动成功");
         _memory ??= new PlcMemory(65536);
+        // 每台设备绑定自己的协议通道；地址空间字节序跟随该协议
+        foreach (var device in _devices.Values)
+        {
+            device.Adapter = _adapters.FirstOrDefault(a => a.Key == device.ProtocolKey);
+            if (device.Adapter is not null) device.Space.Order = device.Adapter.Order;
+        }
         _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary);
         _behavior.Paused = _behaviorPaused;
         _behavior.Log += Emit;

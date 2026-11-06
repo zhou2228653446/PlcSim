@@ -14,6 +14,55 @@
     "siemens-s7": { "Template": "DB1.DBW{0}", "Scale": 2 }
   },
   "CustomPoints": [],
+  "Devices": {
+    "inv-plc": {
+      "Protocol": "omron-fins-tcp",
+      "Port": 9600,
+      "Areas": { "DM": 8192, "CIO": 1024, "WR": 512, "HR": 512 },
+      "DefaultArea": "DM",
+      "AddressTemplate": "D{0}",
+      "AddressScale": 1,
+      "Order": "BigEndian",
+      "PointMap": {
+        "HeartbeatFromPc": "D3000",
+        "HeartbeatFromPlc": "D3021",
+        "TriggerInv": "D3010",
+        "ResultInv": "D3001",
+        "HoldInv": "D3020",
+        "ProductCodeInv": "D3065",
+        "DoorBit": "D100.05"
+      }
+    },
+    "s7-plc": {
+      "Protocol": "siemens-s7",
+      "Port": 102,
+      "Areas": { "DB1": 8192, "M": 1024, "I": 256, "Q": 256 },
+      "DefaultArea": "DB1",
+      "AddressTemplate": "DB1.DBW{0}",
+      "AddressScale": 2,
+      "Order": "BigEndian",
+      "PointMap": {
+        "HeartbeatFromPc": "DB1.DBW6000",
+        "TriggerInv": "DB1.DBW6020",
+        "ResultInv": "DB1.DBW2",
+        "StartBit": "M100.3"
+      }
+    },
+    "h5u": {
+      "Protocol": "modbus-tcp",
+      "Port": 502,
+      "Areas": { "Holding": 8192, "Coil": 1024 },
+      "DefaultArea": "Holding",
+      "AddressTemplate": "{0}",
+      "AddressScale": 1,
+      "Order": "BigEndian",
+      "PointMap": {
+        "HeartbeatFromPc": "3000",
+        "TriggerInv": "3010",
+        "ResultInv": "3001"
+      }
+    }
+  },
   "Behavior": {
     "HeartbeatMs": 500,
     "TriggerDelayMs": 1000,

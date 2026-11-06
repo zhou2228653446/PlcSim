@@ -77,6 +77,9 @@ public sealed class PlcTools : IDisposable
         "plc_set_template" => SetTemplate(args),
         "plc_save_config" => SaveConfig(args),
         "plc_reset_memory" => ResetMemory(args),
+        "plc_list_devices" => _session.DevicesJson(),
+        "plc_device_read" => DeviceRead(args),
+        "plc_device_write" => DeviceWrite(args),
         _ => throw new McpException(-32602, $"未知工具 {name}，先调 guide 看工具地图")
     };
 
@@ -304,6 +307,24 @@ public sealed class PlcTools : IDisposable
         return Json(new { ok = true, wordsCleared = _session.Memory.WordCount });
     }
 
+    private string DeviceRead(JsonObject args)
+    {
+        var device = Str(args, "device", null);
+        var address = Str(args, "address", null) ?? throw new McpException(-32602, "缺少 address（点位名或原生地址）");
+        var value = _session.DeviceRead(device, address);
+        return Json(new { ok = true, device = device ?? "(默认)", address, value, hex = $"0x{value:X4}" });
+    }
+
+    private string DeviceWrite(JsonObject args)
+    {
+        var device = Str(args, "device", null);
+        var address = Str(args, "address", null) ?? throw new McpException(-32602, "缺少 address（点位名或原生地址）");
+        var raw = Int(args, "value", -1);
+        if (raw is < 0 or > 65535) throw new McpException(-32602, "value 必须是 0-65535");
+        _session.DeviceWrite(device, address, (ushort)raw);
+        return Json(new { ok = true, device = device ?? "(默认)", address, value = raw, broadcast = false });
+    }
+
     // ---- 辅助 ----
 
     private void Register()
@@ -327,6 +348,9 @@ public sealed class PlcTools : IDisposable
         Add("plc_set_template", "修改协议原生地址模板（必须含 {0}）与倍率，立即对运行中的适配器生效，但不写盘。", Schema(("key", "string", "协议 key", true), ("template", "string", "如 D{0} / DB1.DBW{0} / A9:{0}", true), ("scale", "integer", "字偏移倍率，默认 1；S7 用 2", false)));
         Add("plc_save_config", "把当前协议勾选/端口/地址模板/点位持久化到 config/simconfig.json，需要 confirm=true。", Schema(("confirm", "boolean", "必须显式传 true", true)));
         Add("plc_reset_memory", "把统一字镜像全部清零，需要 confirm=true。", Schema(("confirm", "boolean", "必须显式传 true", true)));
+        Add("plc_list_devices", "列出按设备分开管理的虚拟 PLC：各自协议、地址区、原生地址模板、点位映射。", Schema());
+        Add("plc_device_read", "按设备读点位或原生地址（如 inv-plc:TriggerInv、s7-plc:DB1.DBW6020、h5u:3010）。只读该设备，不广播。", Schema(("device", "string", "设备 key，不传用默认设备", false), ("address", "string", "点位名或原生地址", true)));
+        Add("plc_device_write", "按设备写点位或原生地址（0-65535）；只写该设备自己的地址空间与协议数据池，不影响其它设备。", Schema(("device", "string", "设备 key，不传用默认设备", false), ("address", "string", "点位名或原生地址", true), ("value", "integer", "0-65535", true)));
     }
 
     private void Add(string name, string description, JsonObject schema) =>

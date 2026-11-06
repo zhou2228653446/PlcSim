@@ -160,7 +160,8 @@ static SimConfig LoadConfig()
     var json = File.ReadAllText(path);
     return JsonSerializer.Deserialize<SimConfig>(json, new JsonSerializerOptions
     {
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     }) ?? new SimConfig();
 }
 

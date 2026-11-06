@@ -237,6 +237,43 @@ UI  --headless   Agent 跟随：事件 1 条，最近写入 1 条
                  （plc_write D3500=4660、plc_run_script）
 ```
 
+## 按设备独立地址空间（P0 + P1）
+
+此前是全局一份 `PlcMemory ushort[]`（逻辑 D 区）+ 地址模板翻译，所有协议广播同一份数据 —— 对 S7 / AB / Modbus 这些根本没有 D 区的 PLC 不成立。现在改为**每台虚拟 PLC 一个 `PlcDevice`**：
+
+| 组成 | 说明 |
+|---|---|
+| `PlcAddress` | 区名 + 偏移 + 位 + 类型，保留 `Raw` 原生地址串：`D3000` / `D100.05` / `DB1.DBW6020` / `M100.3` / `A9:100` / `3000`，不再统一套 D 区 |
+| `DeviceAddressSpace` | 按区名分区的**独立** `ushort[]`，支持位 / 字节 / 字 / 双字 / REAL / STRING，字节序跟随该协议 |
+| `PlcDevice` | 自己的协议通道 + 自己的地址空间 + 自己的 `PointMap`；写入**只推到自己**的协议数据池 |
+| `Devices` 配置 | 每设备的 `Protocol` / `Port` / `Areas` / `AddressTemplate` / `Order` / `PointMap` |
+
+`config/simconfig.json` 里已配 3 台：`inv-plc`（欧姆龙 FINS，DM/CIO/WR/HR，D 区）、`s7-plc`（S7，DB1/M/I/Q，`DB1.DBW6020`）、`h5u`（Modbus TCP，Holding/Coil，`3010`）。各自的点位名映射到各自的原生地址。
+
+操作入口：
+
+```
+MCP    plc_list_devices / plc_device_read / plc_device_write（device + 点位名或原生地址）
+脚本   WRITE h5u:TriggerInv 9
+       READ s7-plc:DB1.DBW6020 $x
+兼容   plc_read / plc_write、不带前缀的 WRITE D3010 1 保持原行为
+```
+
+**向后兼容**：配置里没有 `Devices` 段时自动建一个 `default` 单设备，点位从旧的 `Behavior.Points` 生成（仍是 D 区），旧配置 / 旧脚本 / 旧自检全部照跑。
+
+验证（`PlcSim.Mcp --selftest`，**44/44**）：
+
+```
+plc_list_devices 返回 3 台设备；S7 用 DB1、Modbus 用 Holding 区
+配置里 S7 点位是 DB1.DBW6020 而不是 D 区
+写 inv-plc:TriggerInv=7 后，h5u 与 s7-plc 仍为 0  ← 不再广播
+位地址 M100.3 可读写
+脚本 WRITE h5u:TriggerInv 9 生效
+无 Devices 配置时退化为单设备兼容
+```
+
+⚠️ **边界（P2/P3 未做，别误以为全改完了）**：内置行为引擎仍按旧的全局 `Behavior.Points` 跑，UI 尚未按设备分组；`AddressTemplate` 降级为「未映射地址的格式化兜底」，不再是地址模型。要让心跳/触发/结果也按设备分开，需要把 `BehaviorEngine` 改成按 `PlcDevice` 实例化。
+
 ## 交互命令（控制台）
 
 | 命令 | 作用 |

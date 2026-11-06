@@ -196,8 +196,36 @@ internal static class Program
         Check("plc_list_protocols 返回 38 个", () => TextOf(Call("tools/call", Tool("plc_list_protocols"))).Contains("\"total\":38"));
         Check("plc_set_scenario 生效", () => TextOf(Call("tools/call", Tool("plc_set_scenario", new JsonObject { ["scenario"] = "NG" }))).Contains("NG"));
 
+        // 按设备独立地址空间：不同区、不同原生地址、写入不再广播
+        var devices = Call("tools/call", Tool("plc_list_devices"));
+        Check("plc_list_devices 返回 3 台设备", () => TextOf(devices).Contains("\"total\":3"));
+        Check("设备含 S7 的 DB1 与 Modbus 的 Holding 区", () => TextOf(devices).Contains("DB1") && TextOf(devices).Contains("Holding"));
+        Check("配置里 S7 点位不是 D 区", () => TextOf(devices).Contains("DB1.DBW6020"));
+
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "inv-plc", ["address"] = "TriggerInv", ["value"] = 7 }));
+        var readInv = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "TriggerInv" }));
+        Check("inv-plc:TriggerInv 读回 7", () => TextOf(readInv).Contains("\"value\":7"));
+        var readH5u = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "h5u", ["address"] = "TriggerInv" }));
+        Check("h5u 未被广播影响（仍为 0）", () => TextOf(readH5u).Contains("\"value\":0"));
+        var readS7 = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "TriggerInv" }));
+        Check("s7-plc 未被广播影响（仍为 0）", () => TextOf(readS7).Contains("\"value\":0"));
+
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "StartBit", ["value"] = 1 }));
+        var readBit = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "StartBit" }));
+        Check("位地址 M100.3 可读写", () => TextOf(readBit).Contains("\"value\":1"));
+
+        var deviceScript = Call("tools/call", Tool("plc_run_script", new JsonObject { ["script"] = "WRITE h5u:TriggerInv 9\nREAD h5u:TriggerInv $h\nEND" }));
+        Check("脚本 device:address 语法可用", () => !IsError(deviceScript) && TextOf(deviceScript).Contains("\"h\":9"));
+
         var stopped = Call("tools/call", Tool("plc_stop"));
         Check("plc_stop 停止服务", () => TextOf(stopped).Contains("\"running\":false") && !session.IsRunning);
+
+        // 向后兼容：配置里没有 Devices 段时退化为单设备，旧脚本/旧点位照跑
+        var legacyPath = Path.Combine(Path.GetTempPath(), "plcsim-legacy-config.json");
+        File.WriteAllText(legacyPath, "{\"Primary\":\"omron-fins-tcp\",\"Protocols\":{},\"Behavior\":{}}");
+        using (var legacy = new SimulatorSession(SimulatorSession.LoadConfig(legacyPath)))
+            Check("无 Devices 配置退化为单设备兼容", () => legacy.Devices.Count == 1 && legacy.GetDevice()?.Key == "default");
+        try { File.Delete(legacyPath); } catch { /* ignore */ }
 
         // agent 活动总线：MCP 写入的事件能被 UI 进程增量读到
         var recorded = AgentActivityLog.Tail(1000);

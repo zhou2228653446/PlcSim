@@ -106,20 +106,31 @@ public sealed class ScriptEngine : IDisposable
             case "WRITE":
             {
                 var parts = SplitTwo(args);
-                var offset = ParseAddress(parts.Item1);
+                var (deviceKey, addressText) = SplitDevice(parts.Item1);
                 var value = (ushort)(Eval(parts.Item2) & 0xFFFF);
-                _session.ScriptWriteWord(offset, value);
-                Emit($"WRITE D{offset} <- {value} (0x{value:X4}) -> 全部协议数据池");
+                if (deviceKey is not null)
+                {
+                    _session.DeviceWrite(deviceKey, addressText, value);
+                    Emit($"WRITE {deviceKey}:{addressText} <- {value} (0x{value:X4}) -> 仅该设备");
+                }
+                else
+                {
+                    var offset = ParseAddress(addressText);
+                    _session.ScriptWriteWord(offset, value);
+                    Emit($"WRITE D{offset} <- {value} (0x{value:X4}) [兼容模式]");
+                }
                 return null;
             }
 
             case "READ":
             {
                 var parts = SplitTwo(args);
-                var offset = ParseAddress(parts.Item1);
-                var value = _session.ScriptReadWord(offset);
+                var (deviceKey, addressText) = SplitDevice(parts.Item1);
+                var value = deviceKey is not null
+                    ? _session.DeviceRead(deviceKey, addressText)
+                    : _session.ScriptReadWord(ParseAddress(addressText));
                 _variables[NormalizeVar(parts.Item2)] = value;
-                Emit($"READ D{offset} = {value} (0x{value:X4}) -> {parts.Item2}");
+                Emit($"READ {parts.Item1} = {value} (0x{value:X4}) -> {parts.Item2}");
                 return null;
             }
 
@@ -232,6 +243,15 @@ public sealed class ScriptEngine : IDisposable
     }
 
     private static string NormalizeVar(string name) => name.StartsWith('$') ? name[1..] : name;
+
+    /// <summary>识别 "设备key:原生地址"；只有前缀确实是已注册设备时才拆分，避免误伤 A9:100 这类地址。</summary>
+    private (string? Device, string Address) SplitDevice(string text)
+    {
+        var colon = text.IndexOf(':');
+        if (colon > 0 && _session.GetDevice(text[..colon]) is not null)
+            return (text[..colon], text[(colon + 1)..]);
+        return (null, text);
+    }
 
     private static int ParseAddress(string text)
     {
