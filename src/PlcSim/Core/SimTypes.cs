@@ -116,8 +116,11 @@ public sealed class SimConfig
     /// </summary>
     public DeviceConfig? Device { get; set; }
 
-    /// <summary>独立变量监视的自定义项（点位名或原生地址）；内置点位始终随当前 PLC 的 PointMap。</summary>
-    public List<string> WatchItems { get; set; } = new();
+    /// <summary>
+    /// 按协议（= 按当前模拟的 PLC）各自独立保存的变量监视自定义项，键为协议 key。
+    /// 切换协议单选时监视列表整体切换：内置行随该 PLC 的 PointMap，自定义项互不串台。
+    /// </summary>
+    public Dictionary<string, List<string>> WatchItemsByProtocol { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public BehaviorOptions Behavior { get; set; } = new();
 }

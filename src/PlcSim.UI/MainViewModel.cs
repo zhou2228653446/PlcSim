@@ -264,10 +264,28 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // 点位编辑只影响地址配置，不再牵动变量监视（监视已独立）
     }
 
+    /// <summary>当前选中的协议 key（= 当前模拟的这台 PLC）。</summary>
+    public string CurrentProtocolKey =>
+        Protocols.FirstOrDefault(r => r.Enabled)?.Key
+        ?? _session.Device?.ProtocolKey
+        ?? _session.Config.Primary;
+
+    /// <summary>当前 PLC 自己的监视自定义项列表（按协议分桶，互不串台）。</summary>
+    private List<string> CurrentWatchList()
+    {
+        var key = CurrentProtocolKey;
+        if (!_session.Config.WatchItemsByProtocol.TryGetValue(key, out var list))
+        {
+            list = new List<string>();
+            _session.Config.WatchItemsByProtocol[key] = list;
+        }
+        return list;
+    }
+
     private void RebuildWatch()
     {
-        // 变量监视独立于地址配置：内置点位跟随当前 PLC 的 PointMap（原生地址体系），
-        // 自定义项来自 Config.WatchItems（点位名或任意原生地址），与 PointRows 不再有任何派生关系。
+        // 变量监视按 PLC 独立：内置点位跟随当前 PLC 的 PointMap（原生地址体系），
+        // 自定义项从当前协议自己的桶里取 —— 切换协议单选时整表跟着切换。
         Watch.Clear();
         var device = _session.Device;
         if (device is not null)
@@ -281,9 +299,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     Note = $"{address.Raw} · {address.Area}"
                 });
         }
-        foreach (var item in _session.Config.WatchItems)
+        foreach (var item in CurrentWatchList())
             Watch.Add(new WatchRow { Name = item, AddressText = item, IsCustom = true, Note = "自定义监视" });
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchHeader)));
     }
+
+    /// <summary>监视页标题：标明当前列表属于哪个 PLC。</summary>
+    public string WatchHeader =>
+        $"监视当前 PLC（{CurrentProtocolKey}）：内置点位随 PointMap 原生地址；监视列表按协议独立保存，切换 PLC 自动切换；300ms 从该 PLC 的协议数据池回读";
 
     private void AddWatch()
     {
@@ -294,11 +317,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         try { device.Resolve(text); }
         catch { AddLog($"监视地址无法解析：{text}"); return; }
         if (device.PointMap.ContainsKey(text) ||
-            _session.Config.WatchItems.Contains(text, StringComparer.OrdinalIgnoreCase))
+            CurrentWatchList().Contains(text, StringComparer.OrdinalIgnoreCase))
         { AddLog($"已在监视列表：{text}"); return; }
-        _session.Config.WatchItems.Add(text);
+        CurrentWatchList().Add(text);
         Watch.Add(new WatchRow { Name = text, AddressText = text, IsCustom = true, Note = "自定义监视" });
-        AddLog($"已添加监视：{text}");
+        AddLog($"已添加监视（{CurrentProtocolKey}）：{text}");
         NewWatchAddress = "";
     }
 
@@ -306,8 +329,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         if (item is not WatchRow row || !row.IsCustom) return;
         Watch.Remove(row);
-        _session.Config.WatchItems.Remove(row.AddressText);
-        AddLog($"已移除监视：{row.AddressText}");
+        CurrentWatchList().Remove(row.AddressText);
+        AddLog($"已移除监视（{CurrentProtocolKey}）：{row.AddressText}");
     }
 
     /// <summary>P3：按设备分组展开各自的点位与原生地址，变量监视不再只有一份全局 D 区。</summary>
@@ -349,8 +372,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _session.Config.CustomPoints = PointRows.Where(r => r.IsCustom)
             .Select(r => new CustomPointConfig { Name = r.Name, Offset = r.Offset, Note = r.Note }).ToList();
 
-        // 独立变量监视：把监视表的自定义项写回配置，保存后重启仍生效
-        _session.Config.WatchItems = Watch.Where(r => r.IsCustom).Select(r => r.AddressText).ToList();
+        // 按协议独立的变量监视：把监视表的自定义项写回当前协议自己的桶，保存后重启仍生效
+        _session.Config.WatchItemsByProtocol[CurrentProtocolKey] =
+            Watch.Where(r => r.IsCustom).Select(r => r.AddressText).ToList();
 
         _session.Config.AddressTemplates.Clear();
         foreach (var t in Templates)
@@ -425,7 +449,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Refresh();
     }
 
-    /// <summary>单台模型：协议行互斥单选 —— 勾选某一个即取消其它，并同步到会话。</summary>
+    /// <summary>单台模型：协议行互斥单选 —— 勾选某一个即取消其它，同步到会话，并把变量监视整表切到该 PLC 自己的列表。</summary>
     private void HookProtocolRow(ProtocolRow row)
     {
         row.PropertyChanged += (_, e) =>
@@ -437,6 +461,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     if (other.Enabled) other.Enabled = false;
                 }
                 _session.SelectProtocol(row.Key);
+                // 换 PLC = 换监视列表：内置行随新 PLC 的 PointMap，自定义项换成该协议自己的桶
+                RebuildWatch();
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DevicesSummary)));
             }
         };
     }

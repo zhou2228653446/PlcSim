@@ -110,11 +110,34 @@ internal static class Program
             var watchAllNative = vm.Watch.All(r => !string.IsNullOrEmpty(r.AddressText));
             vm.NewWatchAddress = "D3100";
             vm.AddWatchCommand.Execute(null);
-            var watchAdded = vm.Watch.Count == watchBuiltIn + 1 && vm.Config.WatchItems.Count == 1;
+            var omronKey = vm.CurrentProtocolKey;
+            var watchAdded = vm.Watch.Count == watchBuiltIn + 1
+                             && vm.Config.WatchItemsByProtocol.TryGetValue(omronKey, out var omronList)
+                             && omronList.Count == 1 && omronList[0] == "D3100";
+
+            // 监视列表按协议（PLC）独立：欧姆龙的监视项不出现在 S7 的列表里，切回欧姆龙又回来
+            vm.SelectProtocolCommand.Execute("siemens-s7");
+            var s7WatchBuiltIn = vm.Watch.Count;
+            var s7ListEmpty = !vm.Config.WatchItemsByProtocol.TryGetValue("siemens-s7", out var s7List) || s7List.Count == 0;
+            vm.NewWatchAddress = "DB1.DBW6020";
+            vm.AddWatchCommand.Execute(null);
+            var s7Added = vm.Watch.Count == s7WatchBuiltIn + 1;
+            vm.SelectProtocolCommand.Execute("omron-fins-tcp");
+            var omronRestored = vm.Watch.Count == watchBuiltIn + 1
+                                && vm.Watch.Any(r => r.IsCustom && r.AddressText == "D3100");
+            var omronHasNoS7Item = !vm.Watch.Any(r => r.AddressText == "DB1.DBW6020");
+            // 清理两条测试自定义项
+            vm.SelectProtocolCommand.Execute("siemens-s7");
             vm.RemoveWatchCommand.Execute(vm.Watch.First(r => r.IsCustom));
-            var watchRemoved = vm.Watch.Count == watchBuiltIn && vm.Config.WatchItems.Count == 0;
-            var watchOk = watchBuiltIn >= 13 && watchAllNative && watchAdded && watchRemoved;
-            Console.WriteLine($"独立变量监视 OK：内置 {watchBuiltIn} 行（全部原生地址），自定义添加 {watchAdded} / 移除 {watchRemoved}");
+            vm.SelectProtocolCommand.Execute("omron-fins-tcp");
+            vm.RemoveWatchCommand.Execute(vm.Watch.First(r => r.IsCustom));
+            var watchRemoved = vm.Watch.Count == watchBuiltIn
+                               && vm.Config.WatchItemsByProtocol.Values.All(l => l.Count == 0);
+            var watchOk = watchBuiltIn >= 13 && watchAllNative && watchAdded && s7Added
+                          && s7ListEmpty && omronRestored && omronHasNoS7Item && watchRemoved;
+            Console.WriteLine($"按 PLC 独立监视 OK：欧姆龙内置 {watchBuiltIn} 行，加 D3100={watchAdded}；" +
+                              $"切 S7 后内置 {s7WatchBuiltIn} 行（不含欧姆龙项={omronHasNoS7Item}），加 DB1.DBW6020={s7Added}；" +
+                              $"切回欧姆龙 D3100 恢复={omronRestored}；清理后各协议桶全空={watchRemoved}");
 
             // 地址模板可编辑：改 S7 模板，验证适配器地址翻译跟着变
             var s7 = vm.Templates.First(t => t.Key == "siemens-s7");

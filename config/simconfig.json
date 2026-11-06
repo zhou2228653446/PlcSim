@@ -14,6 +14,12 @@
     "siemens-s7": { "Template": "DB1.DBW{0}", "Scale": 2 }
   },
   "CustomPoints": [],
+  "WatchItemsByProtocol": {
+    "omron-fins-tcp": [],
+    "modbus-tcp": [],
+    "siemens-s7": [],
+    "melsec-mc": []
+  },
   "Device": {
     "Protocol": "omron-fins-tcp",
     "Port": 9600,

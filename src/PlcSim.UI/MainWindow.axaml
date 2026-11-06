@@ -67,16 +67,18 @@
                 <TabControl Grid.Row="1" Margin="0,0,0,8" Padding="0">
 
                     <TabItem Header="变量监视">
-                        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
-                            <TextBlock Grid.Row="0" Text="监视当前 PLC（内置点位随 PointMap 原生地址；300ms 从该 PLC 的协议数据池回读；与地址配置相互独立）"
+                        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="8">
+                            <TextBlock Grid.Row="0" Text="{Binding WatchHeader}"
                                        FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            <Grid Grid.Row="1" ColumnDefinitions="170,*,170,34" Margin="0,8,0,3">
+                            <TextBlock Grid.Row="1" Text="每个 PLC 的监视地址各自独立保存：切换左侧协议后，此列表自动换成该 PLC 自己的监视项（含自定义项）"
+                                       FontSize="11" Foreground="#888888" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            <Grid Grid.Row="2" ColumnDefinitions="170,*,170,34" Margin="0,8,0,3">
                                 <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
                                 <TextBlock Grid.Column="1" Text="原生地址 · 区" FontSize="11" Foreground="#888888"/>
                                 <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
                                 <TextBlock Grid.Column="3" Text="" FontSize="11"/>
                             </Grid>
-                            <ScrollViewer Grid.Row="2">
+                            <ScrollViewer Grid.Row="3">
                                 <ItemsControl ItemsSource="{Binding Watch}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -93,7 +95,7 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </ScrollViewer>
-                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
+                            <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,6,0,0">
                                 <TextBlock Text="添加监视" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
                                 <TextBox Text="{Binding NewWatchAddress}" Width="220" Watermark="点位名或地址：TriggerInv / D3010 / 3010" FontSize="11" Margin="0,0,6,0"/>
                                 <Button Content="添加" Command="{Binding AddWatchCommand}" Padding="10,3" FontSize="11"/>
