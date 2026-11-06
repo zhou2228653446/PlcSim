@@ -39,19 +39,47 @@
 ## 运行
 
 ```bash
-cd "F:/PLC DEMO/src/PlcSim"
-dotnet run -- --list        # 列出支持的协议
-dotnet run -- --selftest    # 4 协议端到端自检（连通 / 客户端读写 / 字节序 / 模拟器写），跑完自动退出
-dotnet run -- --smoke       # 业务链路冒烟（触发 -> 1s -> 心跳/结果码/产品码），跑完自动退出
-dotnet run -- --selftest-all # 全部 38 个虚拟服务端逐个启动 + 数据池 + 客户端读写，输出能力报告
-dotnet run                 # 常驻运行，进入交互命令
+cd "F:/PLC DEMO"
+dotnet run --project src/PlcSim -- --list          # 列出全部 38 个协议
+dotnet run --project src/PlcSim -- --selftest      # 4 协议端到端自检，跑完自动退出
+dotnet run --project src/PlcSim -- --smoke         # 业务链路冒烟，跑完自动退出
+dotnet run --project src/PlcSim -- --selftest-all  # 全部 38 个虚拟服务端能力报告
+dotnet run --project src/PlcSim                    # 控制台常驻 + 交互命令
+
+dotnet run --project src/PlcSim.UI                 # Avalonia 桌面 UI
+dotnet run --project src/PlcSim.UI -- --headless  # 不弹窗：Headless 加载 XAML、验证绑定与命令
+dotnet run --project src/PlcSim.UI -- --vmcheck   # 不弹窗：验证 UI 编排层与业务链路
 ```
 
 自检通过后，把上位机配置里的 PLC IP 改为 `127.0.0.1`（端口保持不变）即可接入。若上位机配置不可改，用 `netsh` 给本机网卡加 `192.168.250.210/24` 别名 —— **不要接到现场网**，会与真 PLC 撞 IP。
 
 > HslCommunication 12.x 为闭源商业版本，运行需要有效授权；本项目复用现有项目的授权。7.0.1 开源版不含 `OmronFinsServer`，不能用于 FINS 仿真。
 
-## 交互命令
+## Avalonia 桌面 UI
+
+`src/PlcSim.UI`（Avalonia **11.3.8** / net10.0，项目引用 `PlcSim`），**浅色 Fluent 主题**，窗口 `1280×840`、`MinWidth=1000 / MinHeight=620`，栅格 + ScrollViewer 自适应缩放。
+
+| 区域 | 功能 |
+|---|---|
+| 顶栏 | 启动 / 停止全部勾选的协议，运行状态 |
+| 左侧协议列表 | 38 个协议逐行勾选、**端口可直接编辑**、状态灯；全选 / 全不选 / 仅默认 4 项 |
+| 右上 | 场景 `OK/NG/Abnormal/Timeout/StickyNG`、故障 `HeartbeatStop/FreezeOutput/StickyTrigger`、手动触发、推送产品码、复位镜像、清空日志 |
+| 右中 | 12 个逻辑点位实时监视（心跳 / 触发 / 结果 / 保压 / 产品码），**300ms 刷新** |
+| 右下 | 运行日志，最新在最上，最多 400 行 |
+| 底部 | 协议总数 / 勾选数 / 运行中数 / 心跳 / 场景 / 故障 / 主协议 |
+
+细节：手动触发是**写主协议的数据池**（不是直接改内存镜像），否则会被 100ms 同步循环回读覆盖；窗口关闭时自动停止全部协议，不留后台服务。日志从后台线程经 `Dispatcher.UIThread.Post` 编组，线程安全。
+
+三个无窗口验证（CI/远程可用，不会弹窗、不会留进程）：
+
+```
+--headless  XAML 加载 OK：协议行 38，监视点位 12，场景 5，故障 4；命令链路 OK：默认勾选 4 项
+--vmcheck   启动=True 运行协议=4 心跳=3 结果码=1 产品码=0x5300 → UI 编排层自检通过
+```
+
+> 编译时会打印 Avalonia Accelerate 社区版的 telemetry 提示，只是信息，不影响构建与运行。
+
+## 交互命令（控制台）
 
 | 命令 | 作用 |
 |---|---|
@@ -88,7 +116,14 @@ src/PlcSim/
   Core/BehaviorEngine.cs     心跳 / 触发 / 场景 / 故障注入
   Core/ProtocolCatalog.cs    运行时自动发现 HSL 全部虚拟服务端 + 客户端/地址规则
   Core/GenericAdapter.cs     通用反射适配器（任意 Server 的数据池读写）
+  Core/SimulatorSession.cs   控制台/UI 共用编排层 + 可绑定数据模型
   Adapters/Adapters.cs       4 个强类型协议适配器 + 工厂/注册表
+src/PlcSim.UI/
+  PlcSim.UI.csproj           Avalonia 11.3.8 + Headless，net10.0
+  App.axaml(.cs)             浅色 Fluent 主题
+  MainWindow.axaml(.cs)      主窗口布局
+  MainViewModel.cs           协议勾选 / 场景 / 变量监视 / 日志
+  Program.cs                 桌面入口 + --vmcheck / --headless 无窗口自检
 config/simconfig.json        端口与点位配置
 ```
 

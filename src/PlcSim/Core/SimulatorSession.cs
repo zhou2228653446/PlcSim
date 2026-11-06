@@ -1,0 +1,187 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using PlcSim.Adapters;
+
+namespace PlcSim.Core;
+
+/// <summary>协议行：UI 双向绑定的数据模型。</summary>
+public sealed class ProtocolRow : INotifyPropertyChanged
+{
+    private bool _enabled;
+    private int _port;
+    private bool _running;
+    private string _status = "已停止";
+
+    public required string Key { get; init; }
+    public required string Name { get; init; }
+    public required string Category { get; init; }
+    public required string AddressExample { get; init; }
+    public required bool HasClient { get; init; }
+
+    public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
+    public int Port { get => _port; set => Set(ref _port, value); }
+    public bool Running { get => _running; set => Set(ref _running, value); }
+    public string Status { get => _status; set => Set(ref _status, value); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}
+
+/// <summary>点位监视行。</summary>
+public sealed class WatchRow : INotifyPropertyChanged
+{
+    private string _valueText = "0";
+    public required string Name { get; init; }
+    public required int Offset { get; init; }
+    public required string Note { get; init; }
+    public string OffsetText => $"D{Offset}";
+    public string ValueText { get => _valueText; set { if (_valueText == value) return; _valueText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueText))); } }
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+/// <summary>
+/// 控制台与 UI 共用的编排层：加载配置、按勾选启动协议、驱动行为引擎、暴露日志。
+/// </summary>
+public sealed class SimulatorSession : IDisposable
+{
+    private readonly List<IPlcAdapter> _adapters = new();
+    private readonly List<ProtocolRow> _rows = new();
+    private PlcMemory? _memory;
+    private BehaviorEngine? _behavior;
+
+    public event Action<string>? Log;
+
+    public SimConfig Config { get; }
+    public IReadOnlyList<ProtocolRow> Rows => _rows;
+    public IReadOnlyList<IPlcAdapter> Adapters => _adapters;
+    public PlcMemory Memory => _memory ??= new PlcMemory(65536);
+    public BehaviorEngine? Behavior => _behavior;
+    public bool IsRunning => _adapters.Any(a => a.IsStarted);
+
+    public SimulatorSession(SimConfig config)
+    {
+        Config = config;
+        foreach (var def in AdapterFactory.All)
+        {
+            config.Protocols.TryGetValue(def.Key, out var opt);
+            _rows.Add(new ProtocolRow
+            {
+                Key = def.Key,
+                Name = def.Name,
+                Category = def.Category,
+                AddressExample = def.AddressExample,
+                HasClient = def.HasClient,
+                Port = opt?.Port ?? def.DefaultPort,
+                Enabled = opt?.Enabled ?? false
+            });
+        }
+    }
+
+    public static SimConfig LoadConfig(string? path = null)
+    {
+        path ??= Path.Combine(AppContext.BaseDirectory, "simconfig.json");
+        if (!File.Exists(path))
+        {
+            var fallback = new SimConfig();
+            foreach (var (key, _, port, _) in AdapterFactory.Catalog)
+                fallback.Protocols[key] = new AdapterOptions { Enabled = true, Port = port };
+            return fallback;
+        }
+        return JsonSerializer.Deserialize<SimConfig>(File.ReadAllText(path),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new SimConfig();
+    }
+
+    public SimResult Start()
+    {
+        Stop();
+        var selected = _rows.Where(r => r.Enabled).ToList();
+        if (selected.Count == 0) return SimResult.Fail("没有勾选任何协议");
+
+        foreach (var row in selected)
+        {
+            IPlcAdapter? adapter = null;
+            try
+            {
+                adapter = AdapterFactory.Create(row.Key, new AdapterOptions { Enabled = true, Port = row.Port, WordCount = 6000 });
+                adapter.Log += Emit;
+                var result = adapter.Start();
+                row.Running = result.Ok;
+                row.Status = result.Ok ? "运行中" : $"失败: {result.Message}";
+                if (result.Ok) { _adapters.Add(adapter); adapter = null; }
+                else { adapter.Log -= Emit; Emit($"启动失败 {row.Key}: {result.Message}"); }
+            }
+            catch (Exception ex)
+            {
+                row.Running = false;
+                row.Status = $"异常: {ex.GetType().Name}";
+                Emit($"启动异常 {row.Key}: {ex.Message}");
+            }
+            finally { adapter?.Dispose(); }
+            if (row.Running) Emit($"已启动 {row.Key} @ :{row.Port} ({row.AddressExample})");
+        }
+
+        if (_adapters.Count == 0) return SimResult.Fail("没有任何协议启动成功");
+        _memory ??= new PlcMemory(65536);
+        _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary);
+        _behavior.Log += Emit;
+        var message = $"已启动 {_adapters.Count}/{selected.Count} 个协议，主协议 {Config.Primary}，场景 {_behavior.Scenario}";
+        Emit(message);
+        return SimResult.Success(message);
+    }
+
+    public void Stop()
+    {
+        var hadRunning = _adapters.Count > 0;
+        _behavior?.Dispose();
+        _behavior = null;
+        foreach (var adapter in _adapters)
+        {
+            adapter.Log -= Emit;
+            try { adapter.Stop(); adapter.Dispose(); } catch { /* ignore */ }
+        }
+        _adapters.Clear();
+        foreach (var row in _rows) { row.Running = false; row.Status = "已停止"; }
+        if (hadRunning) Emit("已停止全部协议服务");
+    }
+
+    public void RefreshStatus()
+    {
+        foreach (var row in _rows)
+        {
+            var adapter = _adapters.FirstOrDefault(a => a.Key == row.Key);
+            row.Running = adapter?.IsStarted ?? false;
+            row.Status = row.Running ? "运行中" : "已停止";
+        }
+    }
+
+    public void SetScenario(ScenarioKind kind) => _behavior?.SetScenario(kind);
+    public void SetFault(FaultKind kind) => _behavior?.SetFault(kind);
+    public void SetWord(int offset, ushort value) => Memory.Set(offset, value);
+    public ushort GetWord(int offset) => Memory.Get(offset);
+    public void PushProductCodes() => _behavior?.PushProductCodes();
+    /// <summary>模拟上位机写触发：必须写进主协议的数据池，由同步循环回读到镜像，否则会被覆盖。</summary>
+    public void ManualTrigger(ushort station = 1)
+    {
+        var primary = _adapters.FirstOrDefault(a => a.Key == Config.Primary) ?? _adapters.FirstOrDefault();
+        if (primary is null) { Emit("手动触发失败：没有运行中的协议"); return; }
+        var address = primary.NativeWordAddress(Config.Behavior.Points.TriggerInv);
+        var bytes = primary.Order == WordByteOrder.BigEndian
+            ? new byte[] { (byte)(station >> 8), (byte)station }
+            : new byte[] { (byte)station, (byte)(station >> 8) };
+        var result = primary.WriteRaw(address, bytes);
+        Emit(result.Ok
+            ? $"手动触发：{address} <- {station}（工位号 1-8）"
+            : $"手动触发失败：{result.Message}");
+    }
+
+    private void Emit(string message) => Log?.Invoke($"{DateTime.Now:HH:mm:ss.fff} {message}");
+
+    public void Dispose() => Stop();
+}

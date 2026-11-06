@@ -1,0 +1,107 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PlcSim.UI.MainWindow"
+        Width="1280" Height="840" MinWidth="1000" MinHeight="620"
+        Title="PlcSim · 本地模拟 PLC（HSL 12.9.1）">
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="12">
+
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="PlcSim 本地模拟 PLC" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="HSL 12.9.1 · 38 种虚拟设备服务端" FontSize="12" Foreground="#777777" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding StatusText}" FontSize="13" Foreground="#1D7A46" Margin="16,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="启动" Command="{Binding StartCommand}" Width="92" Margin="0,0,6,0" HorizontalContentAlignment="Center"/>
+                <Button Content="停止" Command="{Binding StopCommand}" Width="92" HorizontalContentAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnDefinitions="370,*">
+
+            <Border Grid.Column="0" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="8">
+                <Grid RowDefinitions="Auto,Auto,*">
+                    <TextBlock Grid.Row="0" Text="协议列表（勾选后启动，端口可编辑）" FontSize="13" FontWeight="SemiBold"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,6">
+                        <Button Content="全选" Command="{Binding SelectAllCommand}" Padding="9,4" Margin="0,0,6,0" FontSize="11"/>
+                        <Button Content="全不选" Command="{Binding SelectNoneCommand}" Padding="9,4" Margin="0,0,6,0" FontSize="11"/>
+                        <Button Content="仅默认4项" Command="{Binding SelectDefaultCommand}" Padding="9,4" FontSize="11"/>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="2">
+                        <ItemsControl ItemsSource="{Binding Protocols}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnDefinitions="Auto,*,76,62" Margin="0,2">
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                            <TextBlock Text="{Binding Name}" FontSize="12"/>
+                                            <TextBlock Text="{Binding Key}" FontSize="10" Foreground="#888888"/>
+                                        </StackPanel>
+                                        <TextBox Grid.Column="2" Text="{Binding Port}" FontSize="11" Padding="3" Margin="3,0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Status}" FontSize="10" Foreground="#1D7A46" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Column="1" RowDefinitions="Auto,*,*" Margin="10,0,0,0">
+
+                <Border Grid.Row="0" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+                    <StackPanel>
+                        <TextBlock Text="场景与故障注入" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <WrapPanel Orientation="Horizontal">
+                            <TextBlock Text="场景" VerticalAlignment="Center" Margin="0,0,6,6"/>
+                            <ComboBox ItemsSource="{Binding Scenarios}" SelectedItem="{Binding SelectedScenario}" Width="132" Margin="0,0,14,6"/>
+                            <TextBlock Text="故障" VerticalAlignment="Center" Margin="0,0,6,6"/>
+                            <ComboBox ItemsSource="{Binding Faults}" SelectedItem="{Binding SelectedFault}" Width="158" Margin="0,0,14,6"/>
+                            <Button Content="手动触发" Command="{Binding TriggerCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
+                            <Button Content="推送产品码" Command="{Binding PushCodeCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
+                            <Button Content="复位镜像" Command="{Binding ResetCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
+                            <Button Content="清空日志" Command="{Binding ClearLogCommand}" Padding="10,4" Margin="0,0,0,6" FontSize="11"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+                    <Grid RowDefinitions="Auto,Auto,*">
+                        <TextBlock Grid.Row="0" Text="变量监视（每 300ms 刷新，逻辑 D 区）" FontSize="13" FontWeight="SemiBold"/>
+                        <Grid Grid.Row="1" ColumnDefinitions="150,86,150,*" Margin="0,8,0,3">
+                            <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
+                            <TextBlock Grid.Column="1" Text="地址" FontSize="11" Foreground="#888888"/>
+                            <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
+                            <TextBlock Grid.Column="3" Text="说明" FontSize="11" Foreground="#888888"/>
+                        </Grid>
+                        <ScrollViewer Grid.Row="2">
+                            <ItemsControl ItemsSource="{Binding Watch}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="150,86,150,*" Margin="0,1">
+                                            <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding OffsetText}" FontSize="11" Foreground="#777777"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding Note}" FontSize="11" Foreground="#888888"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="2" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10">
+                    <Grid RowDefinitions="Auto,*">
+                        <TextBlock Grid.Row="0" Text="运行日志（最新在最上）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <ListBox Grid.Row="1" ItemsSource="{Binding Logs}" FontFamily="Consolas" FontSize="11"
+                                 Background="Transparent" BorderThickness="0" Padding="0"/>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <TextBlock Grid.Row="2" Text="{Binding FooterText}" FontSize="11" Foreground="#666666" Margin="2,8,0,0"/>
+    </Grid>
+</Window>
