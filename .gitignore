@@ -4,3 +4,4 @@ obj/
 *.suo
 .vs/
 .workbuddy/
+config/mcp-events.jsonl

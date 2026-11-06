@@ -194,6 +194,74 @@
                                        Text="WRITE / READ / SET / SLEEP / WAIT_UNTIL / LABEL / GOTO / IF..GOTO / LOG / TRIGGER / SCENARIO / FAULT / RESET / PUSH / DUMP / END · 地址 D3010 · 变量 $x · 注释 # · 运行时内置行为引擎自动暂停"/>
                         </Grid>
                     </TabItem>
+                    <TabItem Header="Agent 活动">
+                        <Grid RowDefinitions="Auto,*" Margin="8">
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                                <CheckBox Content="跟随 Agent 操作" IsChecked="{Binding Agent.FollowEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="11"/>
+                                <TextBlock Text="{Binding Agent.StatusText}" FontSize="11" Foreground="#1D7A46" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <Button Content="清空列表" Command="{Binding Agent.ClearCommand}" Padding="10,3" Margin="0,0,12,0" FontSize="11"/>
+                                <TextBlock Text="{Binding Agent.FilePathText}" FontSize="10" Foreground="#999999" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Grid Grid.Row="1" ColumnDefinitions="*,260">
+                                <Border Grid.Column="0" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <TextBlock Grid.Row="0" Text="实时操作流（MCP 独立进程写入，300ms 轮询增量）" FontSize="12" FontWeight="SemiBold"/>
+                                        <Grid Grid.Row="1" ColumnDefinitions="78,132,64,*,78,58,40" Margin="0,5,0,2">
+                                            <TextBlock Grid.Column="0" Text="时间" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="1" Text="工具" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="2" Text="类别" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="3" Text="摘要" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="4" Text="地址" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="5" Text="值" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="6" Text="结果" FontSize="10" Foreground="#888888"/>
+                                        </Grid>
+                                        <ScrollViewer Grid.Row="2">
+                                            <ItemsControl ItemsSource="{Binding Agent.Events}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid ColumnDefinitions="78,132,64,*,78,58,40" Margin="0,1">
+                                                            <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="10"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding Kind}" FontSize="10" Foreground="#777777"/>
+                                                            <TextBlock Grid.Column="3" Text="{Binding Summary}" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Grid.Column="4" Text="{Binding Address}" FontSize="10" FontFamily="Consolas"/>
+                                                            <TextBlock Grid.Column="5" Text="{Binding Value}" FontSize="10" FontFamily="Consolas"/>
+                                                            <TextBlock Grid.Column="6" Text="{Binding SuccessText}" FontSize="10"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                                <Border Grid.Column="1" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6" Margin="8,0,0,0">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <TextBlock Grid.Row="0" Text="最近写入（跟随开关可暂停刷新）" FontSize="12" FontWeight="SemiBold"/>
+                                        <Grid Grid.Row="1" ColumnDefinitions="70,*,60,60" Margin="0,5,0,2">
+                                            <TextBlock Grid.Column="0" Text="时间" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="1" Text="工具" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="2" Text="地址" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="3" Text="值" FontSize="10" Foreground="#888888"/>
+                                        </Grid>
+                                        <ScrollViewer Grid.Row="2">
+                                            <ItemsControl ItemsSource="{Binding Agent.RecentWrites}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid ColumnDefinitions="70,*,60,60" Margin="0,1">
+                                                            <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="10"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding Address}" FontSize="10" FontFamily="Consolas"/>
+                                                            <TextBlock Grid.Column="3" Text="{Binding Value}" FontSize="10" FontFamily="Consolas"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </TabItem>
                 </TabControl>
 
                 <Border Grid.Row="2" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10">

@@ -40,7 +40,23 @@ public sealed class PlcTools : IDisposable
         return array;
     }
 
-    public string Call(string name, JsonObject args) => name switch
+    /// <summary>所有工具调用统一入口：执行 + 记录 agent 活动，UI 侧据此实时跟随。</summary>
+    public string Call(string name, JsonObject args)
+    {
+        try
+        {
+            var text = Dispatch(name, args);
+            RecordActivity(name, args, text, true);
+            return text;
+        }
+        catch (Exception ex)
+        {
+            RecordActivity(name, args, ex.Message, false);
+            throw;
+        }
+    }
+
+    private string Dispatch(string name, JsonObject args) => name switch
     {
         "guide" => _guide,
         "plc_status" => Status(),
@@ -63,6 +79,24 @@ public sealed class PlcTools : IDisposable
         "plc_reset_memory" => ResetMemory(args),
         _ => throw new McpException(-32602, $"未知工具 {name}，先调 guide 看工具地图")
     };
+
+    private static void RecordActivity(string name, JsonObject args, string resultText, bool success)
+    {
+        var address = args.TryGetPropertyValue("address", out var addressNode) ? addressNode?.ToString() ?? "" : "";
+        var value = args.TryGetPropertyValue("value", out var valueNode) ? valueNode?.ToString() ?? "" : "";
+        var arguments = args.ToJsonString();
+        if (arguments.Length > 300) arguments = arguments[..300];
+        AgentActivityLog.Record(new AgentEvent
+        {
+            Tool = name,
+            Kind = AgentActivityLog.Classify(name),
+            Summary = resultText.Length > 160 ? resultText[..160] : resultText,
+            Address = address,
+            Value = value,
+            Detail = $"args={arguments} result={resultText[..Math.Min(resultText.Length, 300)]}",
+            Success = success
+        });
+    }
 
     // ---- 工具实现 ----
 

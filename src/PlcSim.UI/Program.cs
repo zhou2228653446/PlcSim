@@ -76,6 +76,12 @@ internal static class Program
     {
         try
         {
+            // 模拟 MCP 进程先写一条事件，验证 UI 侧的跟随链路（临时文件，不碰工程日志）
+            var followPath = Path.Combine(Path.GetTempPath(), "plcsim-ui-follow.jsonl");
+            try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
+            AgentActivityLog.PathOverride = followPath;
+            AgentActivityLog.Record(new AgentEvent { Tool = "plc_write", Kind = "write", Address = "D3500", Value = "4660", Summary = "跟随链路自检" });
+
             AppBuilder.Configure<App>()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions())
                 .SetupWithoutStarting();
@@ -120,10 +126,17 @@ internal static class Program
             if (File.Exists(tempPath)) File.Delete(tempPath);
             Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk}");
 
+            var followOk = vm.Agent.Events.Count >= 1 && vm.Agent.RecentWrites.Count >= 1;
+            Console.WriteLine($"Agent 跟随：事件 {vm.Agent.Events.Count} 条，最近写入 {vm.Agent.RecentWrites.Count} 条");
+            vm.Agent.FollowEnabled = false;
+            vm.Agent.FollowEnabled = true;
+            vm.Agent.Poll();
             vm.Dispose();
             window.Close();
-            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk;
-            Console.WriteLine(passed ? "命令链路 + 地址编辑链路 OK" : "地址编辑链路校验失败");
+            AgentActivityLog.PathOverride = null;
+            try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
+            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk;
+            Console.WriteLine(passed ? "命令链路 + 地址编辑链路 + Agent 跟随 OK" : "校验失败");
             return passed ? 0 : 1;
         }
         catch (Exception ex)

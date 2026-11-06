@@ -83,6 +83,7 @@ dotnet run --project src/PlcSim.UI -- --scripttest # 不弹窗：跑脚本并用
 | 右中 Tab1 | 实时点位监视（每 300ms 刷新），点位来自可编辑点位表 |
 | 右中 Tab2 | **地址配置**：38 个协议地址模板、12 个内置点位偏移、自定义点位、任意地址手动读写、保存配置 |
 | 右中 Tab3 | **行为脚本**：多行编辑、运行/停止、保存/重载/载入示例、运行状态与当前行 |
+| 右中 Tab4 | **Agent 活动**：MCP 操作实时跟随、最近写入、跟随开关、活跃状态 |
 | 右下 | 运行日志，最新在最上，最多 400 行 |
 | 底部 | 协议总数 / 勾选数 / 运行中数 / 心跳 / 场景 / 故障 / 主协议 |
 
@@ -215,6 +216,27 @@ stdio 握手   3 个请求 + 1 个通知 → 恰好 3 行 JSON 响应，通知�
 
 ⚠️ 若 VS 里正在运行 `PlcSim.UI`，命令行 `dotnet build PlcSim.sln` 会因 `PlcSim.dll` 被占用而失败（文件被运行中的进程锁定）；关掉运行中的程序或在 VS 内构建即可。单独 `dotnet build src/PlcSim.Mcp/PlcSim.Mcp.csproj` 不受影响。
 
+## Agent 实时跟随（MCP → UI）
+
+MCP 是独立 stdio 进程，UI 是另一个进程，各有自己的内存镜像。用 **append-only JSONL 事件总线** 打通：`config/mcp-events.jsonl`（运行产物，已加入 `.gitignore`）。
+
+- **MCP 侧**：`PlcTools.Call()` 统一包装，每次工具调用写一条 `AgentEvent`（时间、工具、类别、摘要、地址、值、参数/结果、成功与否），`FileShare.ReadWrite` 追加，双进程同时读写不冲突。
+- **UI 侧**：`AgentActivityViewModel` 每 **300ms** 按字节位置增量读取（不重复、不丢半行），启动时先载入最近 50 条历史。
+- **第 4 个 Tab「Agent 活动」**：实时操作流（时间/工具/类别/摘要/地址/值/结果）、「最近写入」小表、**「跟随 Agent 操作」开关**、状态 `agent 活跃 · 累计 N 次操作`、事件文件路径。事件同时打进主运行日志，前缀 `[agent]`。
+
+「跟随」开关对应参考项目网页版的 MCP 跟随：关闭时暂停刷新但事件仍继续记录，重新开启**从当前位置续读**，不回放堆积的旧事件。
+
+**不自动合并到 UI 内存镜像**：两端各有镜像，自动回写会跟 UI 自己的行为引擎抢写同一地址。事件流里明确显示 agent 写了哪个地址、什么值，属于只读跟随，零副作用。
+
+验证：
+
+```
+MCP --selftest   35/35（新增 4 项：事件记录、地址/值、增量读取、分类）
+UI  --headless   Agent 跟随：事件 1 条，最近写入 1 条
+跨进程实测       3 个 JSON-RPC 请求 → 3 行响应，事件文件新增 2 条
+                 （plc_write D3500=4660、plc_run_script）
+```
+
 ## 交互命令（控制台）
 
 | 命令 | 作用 |
@@ -254,6 +276,7 @@ src/PlcSim/
   Core/GenericAdapter.cs     通用反射适配器（任意 Server 的数据池读写）
   Core/SimulatorSession.cs   控制台/UI 共用编排层 + 可绑定数据模型
   Core/ScriptEngine.cs       可编辑行为脚本解释器（零外部依赖 DSL）
+  Core/AgentActivity.cs      跨进程 JSONL 事件总线（MCP 写 / UI 增量读）
   Adapters/Adapters.cs       4 个强类型协议适配器 + 工厂/注册表
 src/PlcSim.UI/
   PlcSim.UI.csproj           Avalonia 11.3.8 + Headless，net10.0
@@ -261,6 +284,7 @@ src/PlcSim.UI/
   MainWindow.axaml(.cs)      主窗口布局
   MainViewModel.cs           协议勾选 / 场景 / 地址编辑 / 变量监视 / 日志
   ScriptViewModel.cs         脚本编辑、运行/停止、保存与示例
+  AgentActivityViewModel.cs  Agent 操作实时跟随、最近写入、跟随开关
   Program.cs                 桌面入口 + --vmcheck / --headless / --scripttest
 src/PlcSim.Mcp/
   Program.cs                 stdio 入口 + --selftest（31 项）+ --print-config

@@ -61,6 +61,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly SimulatorSession _session;
     private readonly DispatcherTimer _timer;
     public ScriptViewModel Script { get; }
+    public AgentActivityViewModel Agent { get; }
     private string _statusText = "未启动";
     private string _footerText = "";
     private string _selectedScenario = "OK";
@@ -121,6 +122,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _session.Log += OnLog;
         Script = new ScriptViewModel(_session);
         Script.Log += AddLog;
+        Agent = new AgentActivityViewModel();
+        Agent.Log += AddLog;
 
         foreach (var row in _session.Rows) Protocols.Add(row);
         BuildTemplates();
@@ -383,6 +386,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _timer.Stop();
         Script.Dispose();
+        Agent.Dispose();
         _session.Log -= OnLog;
         _session.Dispose();
     }

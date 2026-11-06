@@ -89,6 +89,11 @@ internal static class Program
             catch (Exception ex) { failed++; Console.WriteLine($"FAIL  {name}: {ex.GetType().Name} {ex.Message}"); }
         }
 
+        // 自检把 agent 事件重定向到临时文件，不污染工程运行日志
+        var eventPath = Path.Combine(Path.GetTempPath(), "plcsim-mcp-selftest-events.jsonl");
+        try { if (File.Exists(eventPath)) File.Delete(eventPath); } catch { /* ignore */ }
+        AgentActivityLog.PathOverride = eventPath;
+
         var guide = LoadGuide();
         var config = SimulatorSession.LoadConfig();
         var session = new SimulatorSession(config);
@@ -194,7 +199,20 @@ internal static class Program
         var stopped = Call("tools/call", Tool("plc_stop"));
         Check("plc_stop 停止服务", () => TextOf(stopped).Contains("\"running\":false") && !session.IsRunning);
 
+        // agent 活动总线：MCP 写入的事件能被 UI 进程增量读到
+        var recorded = AgentActivityLog.Tail(1000);
+        Check("agent 事件已记录", () => recorded.Count >= 10);
+        Check("事件含 plc_write 的地址与值", () => recorded.Any(e => e.Tool == "plc_write" && e.Address == "D3500" && e.Value == "4660"));
+        Check("事件支持按字节位置增量读取", () =>
+        {
+            var incremental = AgentActivityLog.ReadFrom(0, out var end);
+            return incremental.Count == recorded.Count && end > 0;
+        });
+        Check("事件分类正确", () => AgentActivityLog.Classify("plc_run_script") == "script" && AgentActivityLog.Classify("plc_start") == "service");
+
         session.Stop();
+        AgentActivityLog.PathOverride = null;
+        try { if (File.Exists(eventPath)) File.Delete(eventPath); } catch { /* ignore */ }
         Console.WriteLine();
         Console.WriteLine($"自检结果：通过 {passed}，失败 {failed}");
         Console.WriteLine(failed == 0 ? "MCP 协议自检通过" : "MCP 协议自检失败");
