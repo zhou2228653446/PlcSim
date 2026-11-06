@@ -11,18 +11,85 @@ internal static class Program
     public static int Main(string[] args)
     {
         // 无窗口自检：验证 UI 背后的编排层与业务链路，不启动 Avalonia 桌面生命周期。
-        if (args.Contains("--vmcheck") || args.Contains("--headless") || args.Contains("--scripttest"))
+        if (args.Contains("--vmcheck") || args.Contains("--headless") || args.Contains("--scripttest") || args.Contains("--loopback"))
         {
             // WinExe 附加到控制台时默认用本地 ANSI 代码页，显式切 UTF-8 避免中文乱码。
             try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { /* 无控制台 */ }
             if (args.Contains("--headless")) return HeadlessCheck();
             if (args.Contains("--scripttest")) return ScriptTest();
+            if (args.Contains("--loopback")) return LoopbackTest();
             return SelfCheck();
         }
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .LogToTrace()
             .StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>
+    /// 读写一致性回环自检：每个协议用 HSL 官方 demo 客户端（与 demo 同一组类）真连真读写，
+    /// 双向验证「demo 客户端 ↔ 本模拟器」的读写结果与 HSL demo 完全一致：
+    /// 方向 1 = 客户端写字 → 我们按适配器 Order 解码必须得到同一个数；
+    /// 方向 2 = 我们按 Order 编码写入 → 客户端读必须得到同一个数。
+    /// </summary>
+    private static int LoopbackTest()
+    {
+        var cases = new (string Key, PlcProtocol Protocol, string Name)[]
+        {
+            ("omron-fins-tcp", PlcProtocol.OmronFinsTcp, "欧姆龙 FINS/TCP"),
+            ("modbus-tcp", PlcProtocol.ModbusTcp, "Modbus TCP"),
+            ("siemens-s7", PlcProtocol.SiemensS7, "西门子 S7"),
+            ("melsec-mc", PlcProtocol.MelsecMcQna3E, "三菱 MC Qna-3E")
+        };
+        var ports = new Dictionary<string, int>
+        {
+            ["omron-fins-tcp"] = 31961, ["modbus-tcp"] = 31502, ["siemens-s7"] = 3102, ["melsec-mc"] = 36000
+        };
+        const ushort probe = 0x1234, push = 0x5678;
+        var allOk = true;
+        foreach (var (key, protocol, name) in cases)
+        {
+            try
+            {
+                using var adapter = AdapterFactory.Create(key, new AdapterOptions { Port = ports[key], WordCount = 6000 });
+                var start = adapter.Start();
+                if (!start.Ok) { Console.WriteLine($"{name}: 启动失败 {start.Message}"); allOk = false; continue; }
+                dynamic client = AdapterFactory.CreateLoopbackClient(protocol, ports[key]);
+                var connect = client.ConnectServer();
+                var addrA = adapter.NativeWordAddress(100);
+                var addrB = adapter.NativeWordAddress(200);
+
+                // 方向 1：demo 客户端写 → HSL 服务端数据池 → 我们按 Order 解码
+                var w = client.Write(addrA, (short)probe);
+                var raw = adapter.ReadRaw(addrA, adapter.LengthForWords(1));
+                ushort decoded = 0;
+                if (raw.Ok && raw.Value is { Length: >= 2 } b)
+                    decoded = adapter.Order == WordByteOrder.BigEndian
+                        ? (ushort)((b[0] << 8) | b[1])
+                        : (ushort)((b[1] << 8) | b[0]);
+
+                // 方向 2：我们按 Order 编码写入 → HSL 服务端数据池 → demo 客户端读
+                var bytes = adapter.Order == WordByteOrder.BigEndian
+                    ? new byte[] { (byte)(push >> 8), (byte)(push & 0xFF) }
+                    : new byte[] { (byte)(push & 0xFF), (byte)(push >> 8) };
+                var w2 = adapter.WriteRaw(addrB, bytes);
+                var r2 = client.ReadInt16(addrB);
+                ushort clientRead = r2.IsSuccess ? (ushort)r2.Content : (ushort)0;
+                client.ConnectClose();
+
+                var ok = connect.IsSuccess && w.IsSuccess && decoded == probe && w2.Ok && r2.IsSuccess && clientRead == push;
+                Console.WriteLine($"{name}: 客户端写 0x{probe:X4}→内部解码 0x{decoded:X4}；" +
+                                  $"内部写 0x{push:X4}(Order={adapter.Order})→客户端读 0x{clientRead:X4}  {(ok ? "一致" : "★不一致!")}");
+                allOk &= ok;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"{name}: 异常 {ex.GetType().Name}: {ex.Message}");
+                allOk = false;
+            }
+        }
+        Console.WriteLine(allOk ? "四协议 HSL demo 客户端回环读写全部一致" : "存在与 HSL demo 不一致的读写路径，见上方 ★ 行");
+        return allOk ? 0 : 1;
     }
 
     /// <summary>无窗口：跑一段脚本，用真实 HSL 客户端验证脚本写入能被上位机读到。</summary>
