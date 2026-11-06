@@ -1,0 +1,29 @@
+{
+  "Primary": "omron-fins-tcp",
+  "Protocols": {
+    "omron-fins-tcp": { "Enabled": true, "Port": 9600, "WordCount": 6000 },
+    "modbus-tcp":     { "Enabled": true, "Port": 502,  "WordCount": 6000 },
+    "siemens-s7":     { "Enabled": true, "Port": 102,  "WordCount": 6000 },
+    "melsec-mc":      { "Enabled": true, "Port": 6000, "WordCount": 6000 }
+  },
+  "Behavior": {
+    "HeartbeatMs": 500,
+    "TriggerDelayMs": 1000,
+    "SyncMs": 100,
+    "Scenario": "OK",
+    "Points": {
+      "HeartbeatFromPc": 3000,
+      "HeartbeatFromPlc": 3021,
+      "HeartbeatFromPlcDim": 4013,
+      "TriggerInv": 3010,
+      "TriggerDim": 4006,
+      "ResultInv": 3001,
+      "ResultDim": 4001,
+      "HoldInv": 3020,
+      "HoldDim": 4012,
+      "ProductCodeInv": 3065,
+      "ProductCodeDim": 4057,
+      "ProductCodeMark": 5009
+    }
+  }
+}

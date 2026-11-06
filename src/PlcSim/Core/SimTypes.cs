@@ -1,0 +1,85 @@
+using HslCommunication;
+
+namespace PlcSim.Core;
+
+public enum PlcProtocol
+{
+    OmronFinsTcp,
+    ModbusTcp,
+    SiemensS7,
+    MelsecMcQna3E
+}
+
+public enum WordByteOrder
+{
+    BigEndian,
+    LittleEndian
+}
+
+/// <summary>各虚拟服务端 Read(address, length) 的 length 单位不同，实测：FINS/Modbus/MC=字，S7=字节。</summary>
+public enum ReadLengthUnit
+{
+    Word,
+    Byte
+}
+
+public readonly record struct SimResult(bool Ok, string Message)
+{
+    public static SimResult Success(string message = "") => new(true, message);
+    public static SimResult Fail(string message) => new(false, message);
+}
+
+public readonly record struct SimResult<T>(bool Ok, string Message, T? Value)
+{
+    public static SimResult<T> Success(T value) => new(true, "", value);
+    public static SimResult<T> Fail(string message) => new(false, message, default);
+}
+
+public sealed class AdapterOptions
+{
+    public bool Enabled { get; set; } = true;
+    public int Port { get; set; }
+    public int WordCount { get; set; } = 6000;
+}
+
+public sealed class BehaviorPoints
+{
+    public int HeartbeatFromPc { get; set; } = 3000;
+    public int HeartbeatFromPlc { get; set; } = 3021;
+    public int HeartbeatFromPlcDim { get; set; } = 4013;
+    public int TriggerInv { get; set; } = 3010;
+    public int TriggerDim { get; set; } = 4006;
+    public int ResultInv { get; set; } = 3001;
+    public int ResultDim { get; set; } = 4001;
+    public int HoldInv { get; set; } = 3020;
+    public int HoldDim { get; set; } = 4012;
+    public int ProductCodeInv { get; set; } = 3065;
+    public int ProductCodeDim { get; set; } = 4057;
+    public int ProductCodeMark { get; set; } = 5009;
+}
+
+public sealed class BehaviorOptions
+{
+    public int HeartbeatMs { get; set; } = 500;
+    public int TriggerDelayMs { get; set; } = 1000;
+    public int SyncMs { get; set; } = 100;
+    public string Scenario { get; set; } = "OK";
+    public BehaviorPoints Points { get; set; } = new();
+}
+
+public sealed class SimConfig
+{
+    /// <summary>唯一的上位机写入来源，避免多协议并行时互相覆盖；输出仍广播到全部协议。</summary>
+    public string Primary { get; set; } = "omron-fins-tcp";
+    public Dictionary<string, AdapterOptions> Protocols { get; set; } = new();
+    public BehaviorOptions Behavior { get; set; } = new();
+}
+
+public static class HslConvert
+{
+    public static SimResult<byte[]> Bytes(OperateResult<byte[]> result) =>
+        result.IsSuccess ? SimResult<byte[]>.Success(result.Content) : SimResult<byte[]>.Fail(result.Message);
+
+    public static SimResult Plain(OperateResult result) =>
+        result.IsSuccess ? SimResult.Success() : SimResult.Fail(result.Message);
+}
