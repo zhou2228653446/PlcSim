@@ -126,10 +126,9 @@ internal static class Program
             if (File.Exists(tempPath)) File.Delete(tempPath);
             Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk}");
 
-            var deviceOk = vm.DevicePoints.Count >= 20
-                           && vm.DevicePoints.Any(r => r.Address.StartsWith("DB1.", StringComparison.OrdinalIgnoreCase))
-                           && vm.DevicePoints.Any(r => r.DeviceKey == "h5u");
-            Console.WriteLine($"设备监视：{vm.DevicePoints.Count} 行点位，含 S7 DB1 原生地址与 h5u 分组");
+            var deviceOk = vm.DevicePoints.Count >= 12
+                           && vm.DevicePoints.All(r => r.DeviceKey == vm.DevicePoints[0].DeviceKey);
+            Console.WriteLine($"当前 PLC 地址空间：{vm.DevicePoints.Count} 行点位，单一设备分组");
             var followOk = vm.Agent.Events.Count >= 1 && vm.Agent.RecentWrites.Count >= 1;
             Console.WriteLine($"Agent 跟随：事件 {vm.Agent.Events.Count} 条，最近写入 {vm.Agent.RecentWrites.Count} 条");
             vm.Agent.FollowEnabled = false;

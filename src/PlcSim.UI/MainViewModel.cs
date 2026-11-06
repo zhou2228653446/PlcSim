@@ -115,8 +115,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<PointEditRow> PointRows { get; } = new();
     public ObservableCollection<DevicePointRow> DevicePoints { get; } = new();
     public ObservableCollection<string> Logs { get; } = new();
-    public string DevicesSummary => $"{_session.Devices.Count} 台设备 · " + string.Join("  |  ",
-        _session.Devices.Select(d => $"{d.Key} [{d.Value.ProtocolKey}] 区: {string.Join(",", d.Value.Space.Areas)}"));
+    public string DevicesSummary => _session.Device is { } d
+        ? $"当前 1 台 PLC · 协议 {d.ProtocolKey} · 区: {string.Join(",", d.Space.Areas)} · 点位 {d.Points.Count} 个（换品牌请改 config 的 Device 段）"
+        : "当前 PLC：兼容模式（全局 D 区）";
     public ObservableCollection<string> Scenarios { get; } = new(Enum.GetNames<ScenarioKind>());
     public ObservableCollection<string> Faults { get; } = new(Enum.GetNames<FaultKind>());
 
@@ -270,20 +271,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>P3：按设备分组展开各自的点位与原生地址，变量监视不再只有一份全局 D 区。</summary>
     private void BuildDevicePoints()
     {
-        foreach (var (key, device) in _session.Devices)
+        var device = _session.Device;
+        if (device is null) return;
+        foreach (var (name, address) in device.Points)
         {
-            foreach (var (name, address) in device.Points)
+            DevicePoints.Add(new DevicePointRow
             {
-                DevicePoints.Add(new DevicePointRow
-                {
-                    DeviceKey = key,
-                    Protocol = device.ProtocolKey,
-                    PointName = name,
-                    Address = address.Raw,
-                    Area = address.Area,
-                    Kind = address.Kind.ToString()
-                });
-            }
+                DeviceKey = device.Key,
+                Protocol = device.ProtocolKey,
+                PointName = name,
+                Address = address.Raw,
+                Area = address.Area,
+                Kind = address.Kind.ToString()
+            });
         }
     }
 

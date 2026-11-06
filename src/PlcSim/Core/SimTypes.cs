@@ -110,8 +110,11 @@ public sealed class SimConfig
     public Dictionary<string, AddressTemplateConfig> AddressTemplates { get; set; } = new();
     public List<CustomPointConfig> CustomPoints { get; set; } = new();
 
-    /// <summary>按设备分开管理；不配置时自动退化为单设备兼容模式。</summary>
-    public Dictionary<string, DeviceConfig> Devices { get; set; } = new();
+    /// <summary>
+    /// 当前唯一一台虚拟 PLC。切换品牌时替换这一段的 Protocol / Areas / PointMap，
+    /// 不是同时开多台。不配置时退化为旧的全局 D 区兼容模式。
+    /// </summary>
+    public DeviceConfig? Device { get; set; }
     public BehaviorOptions Behavior { get; set; } = new();
 }
 

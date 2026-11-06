@@ -113,6 +113,11 @@ public sealed class ScriptEngine : IDisposable
                     _session.DeviceWrite(deviceKey, addressText, value);
                     Emit($"WRITE {deviceKey}:{addressText} <- {value} (0x{value:X4}) -> 仅该设备");
                 }
+                else if (_session.GetDevice()?.PointMap.ContainsKey(addressText) == true)
+                {
+                    _session.DeviceWrite(null, addressText, value);
+                    Emit($"WRITE {addressText} <- {value} (0x{value:X4}) -> 当前 PLC");
+                }
                 else
                 {
                     var offset = ParseAddress(addressText);
@@ -128,7 +133,9 @@ public sealed class ScriptEngine : IDisposable
                 var (deviceKey, addressText) = SplitDevice(parts.Item1);
                 var value = deviceKey is not null
                     ? _session.DeviceRead(deviceKey, addressText)
-                    : _session.ScriptReadWord(ParseAddress(addressText));
+                    : _session.GetDevice()?.PointMap.ContainsKey(addressText) == true
+                        ? _session.DeviceRead(null, addressText)
+                        : _session.ScriptReadWord(ParseAddress(addressText));
                 _variables[NormalizeVar(parts.Item2)] = value;
                 Emit($"READ {parts.Item1} = {value} (0x{value:X4}) -> {parts.Item2}");
                 return null;

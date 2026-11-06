@@ -192,62 +192,56 @@ internal static class Program
         Check("plc_run_script 无错误", () => TextOf(scriptResult).Contains("\"error\":\"\"") && !IsError(scriptResult));
         Check("脚本变量 v=4660", () => TextOf(scriptResult).Contains("\"v\":4660"));
 
-        var template = Call("tools/call", Tool("plc_set_template", new JsonObject { ["key"] = "siemens-s7", ["template"] = "DB2.DBW{0}", ["scale"] = 2 }));
-        Check("plc_set_template 返回成功", () => TextOf(template).Contains("DB2.DBW{0}"));
-        var s7 = session.Adapters.FirstOrDefault(a => a.Key == "siemens-s7");
-        Check("运行中 S7 模板即时生效", () => s7?.NativeWordAddress(100) == "DB2.DBW200");
+        var template = Call("tools/call", Tool("plc_set_template", new JsonObject { ["key"] = "omron-fins-tcp", ["template"] = "W{0}", ["scale"] = 1 }));
+        Check("plc_set_template 返回成功", () => TextOf(template).Contains("W{0}"));
+        var currentAdapter = session.Adapters.FirstOrDefault();
+        Check("运行中当前 PLC 模板即时生效", () => currentAdapter?.NativeWordAddress(100) == "W100");
 
         Check("plc_save_config 无 confirm 被拒绝", () => IsError(Call("tools/call", Tool("plc_save_config"))));
         Check("plc_save_script 无 confirm 被拒绝", () => IsError(Call("tools/call", Tool("plc_save_script", new JsonObject { ["script"] = "END" }))));
         Check("plc_list_protocols 返回 38 个", () => TextOf(Call("tools/call", Tool("plc_list_protocols"))).Contains("\"total\":38"));
         Check("plc_set_scenario 生效", () => TextOf(Call("tools/call", Tool("plc_set_scenario", new JsonObject { ["scenario"] = "NG" }))).Contains("NG"));
 
-        // 按设备独立地址空间：不同区、不同原生地址、写入不再广播
+        // 一次只模拟一台 PLC：只启动一个协议，地址体系由当前 Device.Protocol 决定
         var devices = Call("tools/call", Tool("plc_list_devices"));
-        Check("plc_list_devices 返回 3 台设备", () => TextOf(devices).Contains("\"total\":3"));
-        Check("设备含 S7 的 DB1 与 Modbus 的 Holding 区", () => TextOf(devices).Contains("DB1") && TextOf(devices).Contains("Holding"));
-        Check("配置里 S7 点位不是 D 区", () => TextOf(devices).Contains("DB1.DBW6020"));
+        Check("当前只有 1 台 PLC", () => TextOf(devices).Contains("\"total\":1"));
+        Check("当前 PLC 是欧姆龙 D 区配置", () => TextOf(devices).Contains("\"protocol\":\"omron-fins-tcp\"") && TextOf(devices).Contains("D3010"));
+        Check("只启动了 1 个协议端口", () => session.Adapters.Count == 1 && session.Adapters[0].Key == "omron-fins-tcp");
+        Check("其余协议未监听", () => config.Protocols.Count > 1 && session.Adapters.Count == 1);
 
-        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "inv-plc", ["address"] = "TriggerInv", ["value"] = 7 }));
-        var readInv = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "TriggerInv" }));
-        Check("inv-plc:TriggerInv 读回 7", () => TextOf(readInv).Contains("\"value\":7"));
-        var readH5u = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "h5u", ["address"] = "TriggerInv" }));
-        Check("h5u 未被广播影响（仍为 0）", () => TextOf(readH5u).Contains("\"value\":0"));
-        var readS7 = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "TriggerInv" }));
-        Check("s7-plc 未被广播影响（仍为 0）", () => TextOf(readS7).Contains("\"value\":0"));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["address"] = "TriggerInv", ["value"] = 7 }));
+        var deviceReadBack = Call("tools/call", Tool("plc_device_read", new JsonObject { ["address"] = "TriggerInv" }));
+        Check("当前 PLC 点位写读一致", () => TextOf(deviceReadBack).Contains("\"value\":7"));
 
-        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "StartBit", ["value"] = 1 }));
-        var readBit = Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "StartBit" }));
-        Check("位地址 M100.3 可读写", () => TextOf(readBit).Contains("\"value\":1"));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["address"] = "DoorBit", ["value"] = 1 }));
+        var readBit = Call("tools/call", Tool("plc_device_read", new JsonObject { ["address"] = "DoorBit" }));
+        Check("位地址 D100.05 可读写", () => TextOf(readBit).Contains("\"value\":1"));
 
-        var deviceScript = Call("tools/call", Tool("plc_run_script", new JsonObject { ["script"] = "WRITE h5u:TriggerInv 9\nREAD h5u:TriggerInv $h\nEND" }));
-        Check("脚本 device:address 语法可用", () => !IsError(deviceScript) && TextOf(deviceScript).Contains("\"h\":9"));
+        var deviceScript = Call("tools/call", Tool("plc_run_script", new JsonObject { ["script"] = "WRITE ResultInv 9\nREAD ResultInv $h\nEND" }));
+        Check("脚本按当前 PLC 点位读写", () => !IsError(deviceScript) && TextOf(deviceScript).Contains("\"h\":9"));
 
-        // P2：每台设备一个独立行为引擎，各自心跳自增，触发只影响自己
+        // 单台行为引擎：心跳自增，触发后 1s 出结果码
         Call("tools/call", Tool("plc_set_scenario", new JsonObject { ["scenario"] = "OK" }));
         Thread.Sleep(1300);
-        var hbInv = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "HeartbeatFromPlc" })));
-        var hbS7 = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "HeartbeatFromPlc" })));
-        var hbH5u = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "h5u", ["address"] = "HeartbeatFromPlc" })));
-        Check("三台设备各自心跳自增（独立行为引擎）", () => hbInv > 0 && hbS7 > 0 && hbH5u > 0);
+        var hb = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["address"] = "HeartbeatFromPlc" })));
+        Check("单台 PLC 心跳自增", () => hb > 0);
 
-        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "inv-plc", ["address"] = "ResultInv", ["value"] = 0 }));
-        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "ResultInv", ["value"] = 0 }));
-        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "TriggerInv", ["value"] = 1 }));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["address"] = "ResultInv", ["value"] = 0 }));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["address"] = "TriggerInv", ["value"] = 0 }));
+        Thread.Sleep(200);
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["address"] = "TriggerInv", ["value"] = 1 }));
         Thread.Sleep(1300);
-        var resS7 = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "ResultInv" })));
-        var resInv = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "ResultInv" })));
-        Check("s7-plc 独立触发产生结果码 1", () => resS7 == 1);
-        Check("inv-plc 结果未被 s7-plc 触发影响", () => resInv == 0);
+        var res = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["address"] = "ResultInv" })));
+        Check("触发后结果码 = 1", () => res == 1);
 
         var stopped = Call("tools/call", Tool("plc_stop"));
         Check("plc_stop 停止服务", () => TextOf(stopped).Contains("\"running\":false") && !session.IsRunning);
 
-        // 向后兼容：配置里没有 Devices 段时退化为单设备，旧脚本/旧点位照跑
+        // 向后兼容：配置里没有 Device 段时退化为旧的全局 D 区
         var legacyPath = Path.Combine(Path.GetTempPath(), "plcsim-legacy-config.json");
         File.WriteAllText(legacyPath, "{\"Primary\":\"omron-fins-tcp\",\"Protocols\":{},\"Behavior\":{}}");
         using (var legacy = new SimulatorSession(SimulatorSession.LoadConfig(legacyPath)))
-            Check("无 Devices 配置退化为单设备兼容", () => legacy.Devices.Count == 1 && legacy.GetDevice()?.Key == "default");
+            Check("无 Device 配置退化为兼容模式", () => legacy.Device is not null && legacy.Device.Key == "default");
         try { File.Delete(legacyPath); } catch { /* ignore */ }
 
         // agent 活动总线：MCP 写入的事件能被 UI 进程增量读到

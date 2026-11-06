@@ -53,10 +53,9 @@ public sealed class SimulatorSession : IDisposable
 {
     private readonly List<IPlcAdapter> _adapters = new();
     private readonly List<ProtocolRow> _rows = new();
-    private readonly Dictionary<string, PlcDevice> _devices = new(StringComparer.OrdinalIgnoreCase);
+    private PlcDevice? _device;              // 当前唯一一台 PLC
     private PlcMemory? _memory;
-    private BehaviorEngine? _behavior;
-    private readonly Dictionary<string, BehaviorEngine> _behaviors = new();
+    private BehaviorEngine? _behavior;       // 单台 PLC 只有一个行为引擎
     private bool _behaviorPaused;
 
     public event Action<string>? Log;
@@ -64,7 +63,7 @@ public sealed class SimulatorSession : IDisposable
     public SimConfig Config { get; }
     public IReadOnlyList<ProtocolRow> Rows => _rows;
     public IReadOnlyList<IPlcAdapter> Adapters => _adapters;
-    public IReadOnlyDictionary<string, PlcDevice> Devices => _devices;
+    public PlcDevice? Device => _device;
     public PlcMemory Memory => _memory ??= new PlcMemory(65536);
     public BehaviorEngine? Behavior => _behavior;
     public bool IsRunning => _adapters.Any(a => a.IsStarted);
@@ -86,16 +85,16 @@ public sealed class SimulatorSession : IDisposable
                 Enabled = opt?.Enabled ?? false
             });
         }
-        BuildDevices();
+        BuildDevice();
     }
 
     /// <summary>
-    /// 按配置构建每台 PLC 的独立地址空间。没有 Devices 段时退化为单设备兼容模式
-    /// （旧的全局 D 区点位照旧可用），保证既有配置 / 脚本 / 自检不破。
+    /// 只构建「当前这一台」PLC 的地址空间。换品牌 = 替换 Config.Device 段，不是同时开多台。
+    /// 没有 Device 段时退化为旧的全局 D 区兼容模式，保证既有配置 / 脚本 / 自检不破。
     /// </summary>
-    private void BuildDevices()
+    private void BuildDevice()
     {
-        if (Config.Devices.Count == 0)
+        if (Config.Device is null)
         {
             var legacy = new PlcDevice
             {
@@ -109,61 +108,61 @@ public sealed class SimulatorSession : IDisposable
             foreach (var property in typeof(BehaviorPoints).GetProperties())
                 if (property.PropertyType == typeof(int))
                     legacy.PointMap[property.Name] = PlcAddress.Parse($"D{(int)property.GetValue(points)!}");
-            _devices["default"] = legacy;
+            _device = legacy;
             return;
         }
 
-        foreach (var (key, cfg) in Config.Devices)
+        var cfg = Config.Device;
+        var device = new PlcDevice
         {
-            var device = new PlcDevice
-            {
-                Key = key,
-                ProtocolKey = cfg.Protocol,
-                Space = new DeviceAddressSpace(cfg.Areas) { Order = cfg.Order },
-                AddressTemplate = cfg.AddressTemplate,
-                AddressScale = cfg.AddressScale,
-                DefaultArea = cfg.DefaultArea
-            };
-            foreach (var (point, address) in cfg.PointMap)
-                device.PointMap[point] = PlcAddress.Parse(address);
-            _devices[key] = device;
-        }
+            Key = "plc",
+            ProtocolKey = cfg.Protocol,
+            Space = new DeviceAddressSpace(cfg.Areas) { Order = cfg.Order },
+            AddressTemplate = cfg.AddressTemplate,
+            AddressScale = cfg.AddressScale,
+            DefaultArea = cfg.DefaultArea
+        };
+        foreach (var (point, address) in cfg.PointMap)
+            device.PointMap[point] = PlcAddress.Parse(address);
+        _device = device;
     }
 
+    /// <summary>只有一台：key 为空或当前设备名时返回它；其它名字不匹配，避免把 A9:100 误当成设备前缀。</summary>
     public PlcDevice? GetDevice(string? key = null)
     {
-        if (string.IsNullOrWhiteSpace(key)) return _devices.Values.FirstOrDefault();
-        return _devices.TryGetValue(key, out var device) ? device : null;
+        if (_device is null) return null;
+        if (string.IsNullOrWhiteSpace(key)) return _device;
+        return string.Equals(key, _device.Key, StringComparison.OrdinalIgnoreCase) ? _device : null;
     }
 
-    /// <summary>按设备读：先从该设备自己的协议数据池回读，再读独立地址空间。</summary>
+    /// <summary>读当前 PLC：先从自己的协议数据池回读，再读自己的地址空间。</summary>
     public ushort DeviceRead(string? deviceKey, string pointOrAddress)
     {
-        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"未知设备 {deviceKey}");
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"当前 PLC 为 {_device?.Key ?? "无"}，收到未知设备 {deviceKey}");
         device.PullFromAdapter(pointOrAddress);
         return device.ReadWord(pointOrAddress);
     }
 
-    /// <summary>按设备写：只写该设备自己的地址空间与协议数据池，不再广播到其它协议。</summary>
+    /// <summary>写当前 PLC：只写这一台的地址空间与协议数据池。</summary>
     public void DeviceWrite(string? deviceKey, string pointOrAddress, ushort value)
     {
-        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"未知设备 {deviceKey}");
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"当前 PLC 为 {_device?.Key ?? "无"}，收到未知设备 {deviceKey}");
         device.WriteWord(pointOrAddress, value);
     }
 
     public string DevicesJson() => System.Text.Json.JsonSerializer.Serialize(new
     {
-        total = _devices.Count,
-        devices = _devices.Values.Select(d => new
+        total = 1,
+        device = _device is null ? null : new
         {
-            key = d.Key,
-            protocol = d.ProtocolKey,
-            defaultArea = d.DefaultArea,
-            addressTemplate = d.AddressTemplate,
-            areas = d.Space.Areas,
-            bound = d.Adapter is not null && d.Adapter.IsStarted,
-            points = d.Points.Select(p => new { name = p.Key, address = p.Value.Raw, area = p.Value.Area, offset = p.Value.Offset, kind = p.Value.Kind.ToString() })
-        })
+            key = _device.Key,
+            protocol = _device.ProtocolKey,
+            defaultArea = _device.DefaultArea,
+            addressTemplate = _device.AddressTemplate,
+            areas = _device.Space.Areas,
+            bound = _device.Adapter is not null && _device.Adapter.IsStarted,
+            points = _device.Points.Select(p => new { name = p.Key, address = p.Value.Raw, area = p.Value.Area, offset = p.Value.Offset, kind = p.Value.Kind.ToString() })
+        }
     }, new System.Text.Json.JsonSerializerOptions
     {
         WriteIndented = false,
@@ -203,8 +202,13 @@ public sealed class SimulatorSession : IDisposable
     public SimResult Start()
     {
         Stop();
+        // 一次只模拟一台 PLC：只启动 Device.Protocol 指定的那一个协议，其余一律不监听
+        var protocolKey = _device?.ProtocolKey ?? Config.Primary;
+        foreach (var row in _rows)
+            row.Enabled = string.Equals(row.Key, protocolKey, StringComparison.OrdinalIgnoreCase);
         var selected = _rows.Where(r => r.Enabled).ToList();
-        if (selected.Count == 0) return SimResult.Fail("没有勾选任何协议");
+        if (selected.Count == 0) return SimResult.Fail($"找不到当前 PLC 的协议 {protocolKey}");
+        if (Config.Device is { Port: > 0 }) selected[0].Port = Config.Device.Port;
 
         foreach (var row in selected)
         {
@@ -239,23 +243,17 @@ public sealed class SimulatorSession : IDisposable
 
         if (_adapters.Count == 0) return SimResult.Fail("没有任何协议启动成功");
         _memory ??= new PlcMemory(65536);
-        // 每台设备绑定自己的协议通道；地址空间字节序跟随该协议
-        foreach (var device in _devices.Values)
+        // 当前 PLC 绑定自己的协议通道；地址空间字节序跟随该协议
+        if (_device is not null)
         {
-            device.Adapter = _adapters.FirstOrDefault(a => a.Key == device.ProtocolKey);
-            if (device.Adapter is not null) device.Space.Order = device.Adapter.Order;
+            _device.Adapter = _adapters.FirstOrDefault(a => a.Key == _device.ProtocolKey);
+            if (_device.Adapter is not null) _device.Space.Order = _device.Adapter.Order;
         }
-        // P2：每台设备一个独立行为引擎，各自跑自己的心跳/触发/结果，不再共享全局点位
-        foreach (var device in _devices.Values)
-        {
-            var key = device.Key;
-            var behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary, device);
-            behavior.Paused = _behaviorPaused;
-            behavior.Log += message => Emit($"[{key}] {message}");
-            _behaviors[key] = behavior;
-        }
-        _behavior = _behaviors.Values.FirstOrDefault();
-        var message = $"已启动 {_adapters.Count}/{selected.Count} 个协议，{_behaviors.Count} 台设备独立行为引擎，主协议 {Config.Primary}，场景 {_behavior?.Scenario}";
+        // 单台 PLC 只有一个行为引擎，跑自己的点位与地址体系
+        _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary, _device);
+        _behavior.Paused = _behaviorPaused;
+        _behavior.Log += Emit;
+        var message = $"已启动 1 台 PLC：{protocolKey} @ :{selected[0].Port}，场景 {_behavior.Scenario}";
         Emit(message);
         return SimResult.Success(message);
     }
@@ -263,8 +261,7 @@ public sealed class SimulatorSession : IDisposable
     public void Stop()
     {
         var hadRunning = _adapters.Count > 0;
-        foreach (var behavior in _behaviors.Values) behavior.Dispose();
-        _behaviors.Clear();
+        _behavior?.Dispose();
         _behavior = null;
         foreach (var adapter in _adapters)
         {
@@ -326,7 +323,7 @@ public sealed class SimulatorSession : IDisposable
     public void SetBehaviorPaused(bool paused)
     {
         _behaviorPaused = paused;
-        foreach (var behavior in _behaviors.Values) behavior.Paused = paused;
+        if (_behavior is not null) _behavior.Paused = paused;
     }
 
     /// <summary>脚本写：写统一镜像并立刻推到所有运行中协议的数据池，上位机可读到。</summary>
@@ -377,18 +374,18 @@ public sealed class SimulatorSession : IDisposable
 
     public void SetScenario(ScenarioKind kind)
     {
-        foreach (var behavior in _behaviors.Values) behavior.SetScenario(kind);
+        _behavior?.SetScenario(kind);
     }
 
     public void SetFault(FaultKind kind)
     {
-        foreach (var behavior in _behaviors.Values) behavior.SetFault(kind);
+        _behavior?.SetFault(kind);
     }
     public void SetWord(int offset, ushort value) => Memory.Set(offset, value);
     public ushort GetWord(int offset) => Memory.Get(offset);
     public void PushProductCodes()
     {
-        foreach (var behavior in _behaviors.Values) behavior.PushProductCodes();
+        _behavior?.PushProductCodes();
     }
     /// <summary>模拟上位机写触发：必须写进主协议的数据池，由同步循环回读到镜像，否则会被覆盖。</summary>
     public void ManualTrigger(ushort station = 1)

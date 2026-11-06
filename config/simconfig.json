@@ -2,9 +2,9 @@
   "Primary": "omron-fins-tcp",
   "Protocols": {
     "omron-fins-tcp": { "Enabled": true, "Port": 9600, "WordCount": 6000 },
-    "modbus-tcp":     { "Enabled": true, "Port": 502,  "WordCount": 6000 },
-    "siemens-s7":     { "Enabled": true, "Port": 102,  "WordCount": 6000 },
-    "melsec-mc":      { "Enabled": true, "Port": 6000, "WordCount": 6000 },
+    "modbus-tcp":     { "Enabled": false, "Port": 502,  "WordCount": 6000 },
+    "siemens-s7":     { "Enabled": false, "Port": 102,  "WordCount": 6000 },
+    "melsec-mc":      { "Enabled": false, "Port": 6000, "WordCount": 6000 },
     "omron-fins-udp":     { "Enabled": false, "Port": 9601,  "WordCount": 6000 },
     "allen-bradley-pccc": { "Enabled": false, "Port": 44818, "WordCount": 6000 },
     "beckhoff-ads":       { "Enabled": false, "Port": 48898, "WordCount": 6000 }
@@ -14,71 +14,28 @@
     "siemens-s7": { "Template": "DB1.DBW{0}", "Scale": 2 }
   },
   "CustomPoints": [],
-  "Devices": {
-    "inv-plc": {
-      "Protocol": "omron-fins-tcp",
-      "Port": 9600,
-      "Areas": { "DM": 8192, "CIO": 1024, "WR": 512, "HR": 512 },
-      "DefaultArea": "DM",
-      "AddressTemplate": "D{0}",
-      "AddressScale": 1,
-      "Order": "BigEndian",
-      "PointMap": {
-        "HeartbeatFromPc": "D3000",
-        "HeartbeatFromPlc": "D3021",
-        "TriggerInv": "D3010",
-        "ResultInv": "D3001",
-        "HoldInv": "D3020",
-        "ProductCodeInv": "D3065",
-        "DoorBit": "D100.05"
-      }
-    },
-    "s7-plc": {
-      "Protocol": "siemens-s7",
-      "Port": 102,
-      "Areas": { "DB1": 8192, "M": 1024, "I": 256, "Q": 256 },
-      "DefaultArea": "DB1",
-      "AddressTemplate": "DB1.DBW{0}",
-      "AddressScale": 2,
-      "Order": "BigEndian",
-      "PointMap": {
-        "HeartbeatFromPc": "DB1.DBW6000",
-        "HeartbeatFromPlc": "DB1.DBW6042",
-        "HeartbeatFromPlcDim": "DB1.DBW6044",
-        "TriggerInv": "DB1.DBW6020",
-        "TriggerDim": "DB1.DBW6022",
-        "ResultInv": "DB1.DBW2",
-        "ResultDim": "DB1.DBW4",
-        "HoldInv": "DB1.DBW6",
-        "HoldDim": "DB1.DBW8",
-        "ProductCodeInv": "DB1.DBW6100",
-        "ProductCodeDim": "DB1.DBW6200",
-        "ProductCodeMark": "DB1.DBW6300",
-        "StartBit": "M100.3"
-      }
-    },
-    "h5u": {
-      "Protocol": "modbus-tcp",
-      "Port": 502,
-      "Areas": { "Holding": 8192, "Coil": 1024 },
-      "DefaultArea": "Holding",
-      "AddressTemplate": "{0}",
-      "AddressScale": 1,
-      "Order": "BigEndian",
-      "PointMap": {
-        "HeartbeatFromPc": "3000",
-        "HeartbeatFromPlc": "3021",
-        "HeartbeatFromPlcDim": "4013",
-        "TriggerInv": "3010",
-        "TriggerDim": "4006",
-        "ResultInv": "3001",
-        "ResultDim": "4001",
-        "HoldInv": "3020",
-        "HoldDim": "4012",
-        "ProductCodeInv": "3065",
-        "ProductCodeDim": "4057",
-        "ProductCodeMark": "5009"
-      }
+  "Device": {
+    "Protocol": "omron-fins-tcp",
+    "Port": 9600,
+    "Areas": { "DM": 8192, "CIO": 1024, "WR": 512, "HR": 512 },
+    "DefaultArea": "DM",
+    "AddressTemplate": "D{0}",
+    "AddressScale": 1,
+    "Order": "BigEndian",
+    "PointMap": {
+      "HeartbeatFromPc": "D3000",
+      "HeartbeatFromPlc": "D3021",
+      "HeartbeatFromPlcDim": "D4013",
+      "TriggerInv": "D3010",
+      "TriggerDim": "D4006",
+      "ResultInv": "D3001",
+      "ResultDim": "D4001",
+      "HoldInv": "D3020",
+      "HoldDim": "D4012",
+      "ProductCodeInv": "D3065",
+      "ProductCodeDim": "D4057",
+      "ProductCodeMark": "D5009",
+      "DoorBit": "D100.05"
     }
   },
   "Behavior": {

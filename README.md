@@ -34,7 +34,7 @@
 "beckhoff-ads":        { "Enabled": true, "Port": 48898, "WordCount": 6000 }
 ```
 
-⚠️ 多个协议默认端口可能重复（502 / 2000 / 5000 / 9600 / 44818 各有多家使用），**同时启用时必须为每个实例配不同 Port**；端口冲突时 `Start()` 会报"端口被占用"。串口类协议（HostLink / Mewtocol / PPI / FxSerial 等）需要虚拟串口对，TCP loopback 自检不适用。
+⚠️ 单台模型下**只会启动 `Device.Protocol` 对应的一个协议**，左侧列表里勾选其它协议也会被 `Start()` 忽略；换品牌请改 `config` 的 `Device` 段（见「单台 PLC 模型」）。串口类协议（HostLink / Mewtocol / PPI / FxSerial 等）需要虚拟串口对，TCP loopback 自检不适用。
 
 ## Visual Studio 打开
 
@@ -78,7 +78,7 @@ dotnet run --project src/PlcSim.UI -- --scripttest # 不弹窗：跑脚本并用
 | 区域 | 功能 |
 |---|---|
 | 顶栏 | 启动 / 停止全部勾选的协议，运行状态 |
-| 左侧协议列表 | 38 个协议逐行勾选、**端口可直接编辑**、状态灯；全选 / 全不选 / 仅默认 4 项 |
+| 左侧协议列表 | 38 个协议可查看、**端口可直接编辑**；但单台模型下只启动 `Device.Protocol` 那一个，勾选其它项会被 `Start()` 忽略 |
 | 右上 | 场景 `OK/NG/Abnormal/Timeout/StickyNG`、故障 `HeartbeatStop/FreezeOutput/StickyTrigger`、手动触发、推送产品码、复位镜像、清空日志 |
 | 右中 Tab1 | 实时点位监视（每 300ms 刷新），点位来自可编辑点位表 |
 | 右中 Tab2 | **地址配置**：38 个协议地址模板、12 个内置点位偏移、自定义点位、任意地址手动读写、保存配置 |
@@ -237,63 +237,47 @@ UI  --headless   Agent 跟随：事件 1 条，最近写入 1 条
                  （plc_write D3500=4660、plc_run_script）
 ```
 
-## 按设备独立地址空间（P0 + P1）
+## 单台 PLC 模型（设计更正）
 
-此前是全局一份 `PlcMemory ushort[]`（逻辑 D 区）+ 地址模板翻译，所有协议广播同一份数据 —— 对 S7 / AB / Modbus 这些根本没有 D 区的 PLC 不成立。现在改为**每台虚拟 PLC 一个 `PlcDevice`**：
+**一次只模拟一台 PLC。** 之前做过一版「多台设备并行」（3 台 PLC + 3 套行为引擎 + 同时监听多个端口），那是过度设计 —— 实际测试场景只需要一台上位机连一台 PLC。已全部拆掉：
 
-| 组成 | 说明 |
-|---|---|
-| `PlcAddress` | 区名 + 偏移 + 位 + 类型，保留 `Raw` 原生地址串：`D3000` / `D100.05` / `DB1.DBW6020` / `M100.3` / `A9:100` / `3000`，不再统一套 D 区 |
-| `DeviceAddressSpace` | 按区名分区的**独立** `ushort[]`，支持位 / 字节 / 字 / 双字 / REAL / STRING，字节序跟随该协议 |
-| `PlcDevice` | 自己的协议通道 + 自己的地址空间 + 自己的 `PointMap`；写入**只推到自己**的协议数据池 |
-| `Devices` 配置 | 每设备的 `Protocol` / `Port` / `Areas` / `AddressTemplate` / `Order` / `PointMap` |
+- `SimulatorSession` 只持有**一个** `PlcDevice`、**一个** `BehaviorEngine`；`Start()` 只启动 `Device.Protocol` 指定的**那一个**协议，其它协议一律不监听
+- `config/simconfig.json` 用单个 `Device` 对象描述当前 PLC，`Protocols` 里其它项一律 `Enabled: false`
+- UI 第 5 个 Tab 改为「**当前 PLC 地址空间**」，只显示这一台的点位（当前 13 行）
+- MCP `plc_list_devices` 返回当前这一台；`plc_device_read/write` 的 `device` 参数可省略
 
-`config/simconfig.json` 里已配 3 台：`inv-plc`（欧姆龙 FINS，DM/CIO/WR/HR，D 区）、`s7-plc`（S7，DB1/M/I/Q，`DB1.DBW6020`）、`h5u`（Modbus TCP，Holding/Coil，`3010`）。各自的点位名映射到各自的原生地址。
+保留下来且正确的部分：`PlcAddress`（区名 / 偏移 / 位 / 类型 + `Raw` 原生地址串）、`DeviceAddressSpace`（按区分区，位 / 字节 / 字 / 双字 / REAL / STRING）、按 PLC 的 `PointMap`。**地址不再统一套 D 区**，但只有一台在用。
 
-操作入口：
+### 换品牌 = 替换 `Device` 段，不是同时开
 
-```
-MCP    plc_list_devices / plc_device_read / plc_device_write（device + 点位名或原生地址）
-脚本   WRITE h5u:TriggerInv 9
-       READ s7-plc:DB1.DBW6020 $x
-兼容   plc_read / plc_write、不带前缀的 WRITE D3010 1 保持原行为
-```
+当前默认是欧姆龙 FINS：`"Protocol": "omron-fins-tcp"`、`"Areas": { "DM": 8192, ... }`、`"AddressTemplate": "D{0}"`、点位 `D3010` / `D3001`。
 
-**向后兼容**：配置里没有 `Devices` 段时自动建一个 `default` 单设备，点位从旧的 `Behavior.Points` 生成（仍是 D 区），旧配置 / 旧脚本 / 旧自检全部照跑。
+改成西门子 S7（DB 区、字节寻址）：
 
-验证（`PlcSim.Mcp --selftest`，P0+P1 阶段 44/44；P2 后 47/47）：
-
-```
-plc_list_devices 返回 3 台设备；S7 用 DB1、Modbus 用 Holding 区
-配置里 S7 点位是 DB1.DBW6020 而不是 D 区
-写 inv-plc:TriggerInv=7 后，h5u 与 s7-plc 仍为 0  ← 不再广播
-位地址 M100.3 可读写
-脚本 WRITE h5u:TriggerInv 9 生效
-无 Devices 配置时退化为单设备兼容
+```json
+"Device": {
+  "Protocol": "siemens-s7", "Port": 102,
+  "Areas": { "DB1": 8192, "M": 1024, "I": 256, "Q": 256 },
+  "DefaultArea": "DB1", "AddressTemplate": "DB1.DBW{0}", "AddressScale": 2,
+  "PointMap": { "TriggerInv": "DB1.DBW6020", "ResultInv": "DB1.DBW2", "StartBit": "M100.3" }
+}
 ```
 
-## P2：行为引擎按设备独立运行
+Modbus TCP 则用 `"Areas": { "Holding": 8192, "Coil": 1024 }`、`"AddressTemplate": "{0}"`、点位 `3010` / `00001`。**改完重启，只有新协议那一个端口会监听。**
 
-- `BehaviorEngine` 新增**设备模式**：每台 `PlcDevice` 一个实例，各自跑心跳 / 触发上升沿 / 1s 延迟 / 结果码 / 产品码，只回读与写自己的协议数据池
-- `SimulatorSession` 维护 `_behaviors` 字典，场景 / 故障 / 脚本暂停广播到全部设备；`Behavior` 属性返回主设备实例，保持旧 API 兼容
-- 不带设备前缀的脚本写入、旧 `plc_read` / `plc_write` 改为**只写默认设备**（`WriteLegacyWord`），彻底去掉广播
-- `AddressTemplate` 降级为「PointMap 未映射地址的格式化兜底」，不再是地址模型
-
-验证（`PlcSim.Mcp --selftest`，**47/47**）：
+### 验证（单台模型，45/45）
 
 ```
-三台设备各自心跳自增（独立行为引擎）
-只触发 s7-plc → s7-plc 结果码 1，inv-plc 仍为 0
-写 inv-plc 后 h5u / s7-plc 均不受影响
-位地址 M100.3 可读写、脚本 device:address 语法可用
-无 Devices 配置仍退化为单设备兼容
+当前只有 1 台 PLC / 只启动了 1 个协议端口 / 其余协议未监听
+当前 PLC 点位写读一致（D3010=7）、位地址 D100.05 可读写
+脚本 WRITE ResultInv 9 按点位名生效
+单台心跳自增、触发后结果码 = 1
+运行中地址模板即时生效（W{0} → W100）
+无 Device 配置时退化为旧全局 D 区兼容模式
+控制台自检 1/1（只启一个协议）
 ```
 
-## P3：UI 按设备分组监视
-
-第 5 个 Tab「**设备监视**」：按设备分组列出协议 / 逻辑点位 / **原生地址（各自区，如 `DB1.DBW6020`、`3010`）** / 区名 / 类型 / 实时值，300ms 刷新（当前 32 行）。「地址配置」Tab 已明确标注模板只是兜底。`--headless` 验证 32 行点位含 S7 的 DB1 地址与 h5u 分组。
-
-⚠️ 仍保留的兼容层：全局 `PlcMemory` 只用于旧 UI 变量监视与不带前缀脚本的镜像同步，行为引擎已不再写它。
+⚠️ 兼容层：全局 `PlcMemory` 只用于旧 UI 变量监视与不带前缀脚本的镜像同步，行为引擎已不写它；`AddressTemplate` 只是 PointMap 未映射地址的格式化兜底。
 
 ## 交互命令（控制台）
 

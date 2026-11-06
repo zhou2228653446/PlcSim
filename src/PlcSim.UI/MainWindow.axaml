@@ -262,7 +262,7 @@
                             </Grid>
                         </Grid>
                     </TabItem>
-                    <TabItem Header="设备监视">
+                    <TabItem Header="当前 PLC 地址空间">
                         <Grid RowDefinitions="Auto,Auto,*" Margin="8">
                             <TextBlock Grid.Row="0" Text="{Binding DevicesSummary}" FontSize="11" Foreground="#1D7A46" TextWrapping="Wrap" Margin="0,0,0,6"/>
                             <Grid Grid.Row="1" ColumnDefinitions="100,130,150,160,70,70,*" Margin="0,0,0,3">
