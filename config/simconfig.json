@@ -4,7 +4,10 @@
     "omron-fins-tcp": { "Enabled": true, "Port": 9600, "WordCount": 6000 },
     "modbus-tcp":     { "Enabled": true, "Port": 502,  "WordCount": 6000 },
     "siemens-s7":     { "Enabled": true, "Port": 102,  "WordCount": 6000 },
-    "melsec-mc":      { "Enabled": true, "Port": 6000, "WordCount": 6000 }
+    "melsec-mc":      { "Enabled": true, "Port": 6000, "WordCount": 6000 },
+    "omron-fins-udp":     { "Enabled": false, "Port": 9601,  "WordCount": 6000 },
+    "allen-bradley-pccc": { "Enabled": false, "Port": 44818, "WordCount": 6000 },
+    "beckhoff-ads":       { "Enabled": false, "Port": 48898, "WordCount": 6000 }
   },
   "Behavior": {
     "HeartbeatMs": 500,

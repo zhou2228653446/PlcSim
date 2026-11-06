@@ -7,7 +7,10 @@ public enum PlcProtocol
     OmronFinsTcp,
     ModbusTcp,
     SiemensS7,
-    MelsecMcQna3E
+    MelsecMcQna3E,
+
+    /// <summary>由 ProtocolCatalog 自动发现的 HSL 虚拟设备服务端。</summary>
+    Extended = 100
 }
 
 public enum WordByteOrder

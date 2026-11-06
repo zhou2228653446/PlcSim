@@ -11,7 +11,30 @@
 | `siemens-s7` | 西门子 S7（虚拟 S7-1200） | 102 | `DB1.DBW0` | S7-1200 / 1500 |
 | `melsec-mc` | 三菱 MC Qna-3E | 6000 | `D3000` | Q / iQ-R / FX5U |
 
-四种协议**并行监听**，共享同一份与协议无关的字镜像 `PlcMemory`。新增协议只需实现 `IPlcAdapter` 并在 `AdapterFactory` 注册，行为引擎 / 场景 / 内存镜像都不用改。
+四种协议**并行监听**，共享同一份与协议无关的字镜像 `PlcMemory`。
+
+## 全量协议：运行时自动发现
+
+`ProtocolCatalog` 在启动时扫描 `HslCommunication.dll`，把所有**具备数据池 `Read(string,ushort)` / `Write(string,byte[])` 的 `DeviceServer` 非抽象子类**自动注册为 `GenericAdapter`，用反射调用其数据池。HSL 升级新增虚拟设备后，无需改代码即可被识别。当前 12.9.1 共发现 **38 个**（4 个强类型 + 34 个自动发现），按命名空间分四类：
+
+| 分类 | 数量 | 代表 |
+|---|---|---|
+| PLC | 28 | AB CIP/PCCC、Beckhoff ADS、GE SRTP、Omron CIP/FINS UDP/HostLink、Siemens FetchWrite/PPI、三菱 A3C/FxLinks/FxSerial、松下 Mewtocol、基恩士 Nano、LSis、富士 SPB/SPH、永宏 Fatek、信捷 XinJE、横河 Link、Vigor、Toyopuc、Cimon、DigitronCPL、Memobus TCP、Yokogawa |
+| 仪表/规约 | 5 | DLT645、DLT645-1997、DLT698、IEC104、RKC 温控 |
+| 机器人 | 1 | FANUC |
+| 其他 | 4 | Turck Reader 等 |
+
+`--list` 列出全部 key / 分类 / 默认端口 / 地址示例 / 是否有 TCP 客户端；`--selftest-all` 用隔离端口池 21001+ 逐个起服务、反射读写数据池、并用 HSL 客户端做端到端读写，自动探测各协议真正可用的地址语法（`D100` / `M100` / `A9:0` / `100` / `R100` / `DB1.DBW200` 等）。实测到的地址已写入 `AddressOverrides` 作为默认值。
+
+**启用扩展协议**：在 `config/simconfig.json` 的 `Protocols` 里加任意 `--list` 里的 key 即可，例如：
+
+```json
+"omron-fins-udp":      { "Enabled": true, "Port": 9601,  "WordCount": 6000 },
+"allen-bradley-pccc":  { "Enabled": true, "Port": 44818, "WordCount": 6000 },
+"beckhoff-ads":        { "Enabled": true, "Port": 48898, "WordCount": 6000 }
+```
+
+⚠️ 多个协议默认端口可能重复（502 / 2000 / 5000 / 9600 / 44818 各有多家使用），**同时启用时必须为每个实例配不同 Port**；端口冲突时 `Start()` 会报"端口被占用"。串口类协议（HostLink / Mewtocol / PPI / FxSerial 等）需要虚拟串口对，TCP loopback 自检不适用。
 
 ## 运行
 
@@ -20,6 +43,7 @@ cd "F:/PLC DEMO/src/PlcSim"
 dotnet run -- --list        # 列出支持的协议
 dotnet run -- --selftest    # 4 协议端到端自检（连通 / 客户端读写 / 字节序 / 模拟器写），跑完自动退出
 dotnet run -- --smoke       # 业务链路冒烟（触发 -> 1s -> 心跳/结果码/产品码），跑完自动退出
+dotnet run -- --selftest-all # 全部 38 个虚拟服务端逐个启动 + 数据池 + 客户端读写，输出能力报告
 dotnet run                 # 常驻运行，进入交互命令
 ```
 
@@ -62,7 +86,9 @@ src/PlcSim/
   Core/PlcMemory.cs          统一字镜像 + 字节序 + 产品码编码
   Core/IPlcAdapter.cs        适配器契约与基类
   Core/BehaviorEngine.cs     心跳 / 触发 / 场景 / 故障注入
-  Adapters/Adapters.cs       4 个协议适配器 + 工厂
+  Core/ProtocolCatalog.cs    运行时自动发现 HSL 全部虚拟服务端 + 客户端/地址规则
+  Core/GenericAdapter.cs     通用反射适配器（任意 Server 的数据池读写）
+  Adapters/Adapters.cs       4 个强类型协议适配器 + 工厂/注册表
 config/simconfig.json        端口与点位配置
 ```
 
@@ -78,6 +104,8 @@ config/simconfig.json        端口与点位配置
 | 三菱 MC | OK | OK | `3412` | OK | length 单位=**字**，**小端** |
 
 S7 的 length 单位是字节，已在 `ReadLengthUnit` + `LengthForWords()` 里统一换算，行为引擎不需要关心差异。`--smoke` 实测：心跳 2→6 自增、触发后 1s 结果码 = 1、产品码首字 `0x5300`（'S'，字内小端 CDAB），链路全通。
+
+`--selftest-all` 全量实测：**启动 38/38，通用反射适配器数据池可读写 27/38，端到端读写通过 14/38**，其余 22 个为串口类/仪表规约/需预置 Tag（仅服务端可用），2 个（Fuji SPH 地址语法、FINS UDP 客户端初始化）待适配。端到端通过的扩展协议包括 AB PCCC `A9:100`、Beckhoff ADS `M100`、Siemens FetchWrite `M100`、GE SRTP `R100`、Memobus TCP `100`、信捷/横河/Toyopuc/富士 CST `D100`、Turck Reader `100`。
 
 `Primary` 指定唯一的上位机写入来源（默认 `omron-fins-tcp`）：输出广播到全部协议，输入只从主协议回读，避免多协议并行时 0 值互相覆盖。
 

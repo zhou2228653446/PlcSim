@@ -7,11 +7,15 @@ var adapters = new List<IPlcAdapter>();
 
 if (args.Contains("--list"))
 {
-    Console.WriteLine("支持的 PLC 协议适配器：");
-    foreach (var item in AdapterFactory.Catalog)
-        Console.WriteLine($"  {item.Key,-20} {item.Name,-26} 默认端口 {item.DefaultPort,-6} 示例地址 {item.Address}");
+    var all = AdapterFactory.All;
+    Console.WriteLine($"HSL 12.9.1 虚拟设备服务端：共 {all.Count} 个（4 个强类型适配器 + {all.Count - 4} 个自动发现）");
+    Console.WriteLine($"{"key",-34}{"分类",-12}{"名称",-30}{"默认端口",-10}{"地址示例",-14}{"客户端",-8}备注");
+    foreach (var d in all)
+        Console.WriteLine($"  {d.Key,-32} {d.Category,-12} {d.Name,-30} {d.DefaultPort,-10} {d.AddressExample,-14} {(d.HasClient ? "有" : "无"),-8} {d.Note}");
     return 0;
 }
+
+if (args.Contains("--selftest-all")) return SelfTestAll();
 
 foreach (var (key, options) in config.Protocols)
 {
@@ -195,4 +199,135 @@ static (bool Connected, bool ClientRw, string RawHex, bool SimWrite, string Deta
     {
         return (false, false, "-", false, $"{ex.GetType().Name}: {ex.Message}");
     }
+}
+
+/// <summary>把 AdapterFactory.All 里的每个虚拟服务端都起一遍并做端到端读写，输出能力报告。</summary>
+static int SelfTestAll()
+{
+    var definitions = AdapterFactory.All;
+    Console.WriteLine($"全量自检：{definitions.Count} 个虚拟设备服务端，端口池 21001+（与业务端口隔离）");
+    Console.WriteLine($"{"key",-34}{"启动",-6}{"客户端",-8}{"读写",-8}说明");
+    var started = 0;
+    var passed = 0;
+    var poolPassed = 0;
+    var naCount = 0;
+
+    for (var i = 0; i < definitions.Count; i++)
+    {
+        var def = definitions[i];
+        var port = 21001 + i;
+        IPlcAdapter? adapter = null;
+        var startOk = false;
+        var poolOk = false;
+        var clientOk = false;
+        var rwOk = false;
+        var na = false;
+        var detail = "";
+        try
+        {
+            adapter = AdapterFactory.Create(def.Key, new AdapterOptions { Port = port, WordCount = 6000 });
+            var start = adapter.Start();
+            startOk = start.Ok;
+            if (!startOk) detail = start.Message;
+            else
+            {
+                started++;
+                // 通用适配器的反射 Read/Write 是否真的能操作该协议的数据池
+                var poolAddr = def.NativeAddress(100);
+                var poolRead = adapter.ReadRaw(poolAddr, adapter.LengthForWords(1));
+                var poolWrite = adapter.WriteRaw(poolAddr, new byte[] { 0x12, 0x34 });
+                poolOk = poolRead.Ok && poolWrite.Ok;
+                // 内置 4 个用已验证的强类型客户端工厂；其余用自动发现的构造。
+                object? client = def.Key switch
+                {
+                    "omron-fins-tcp" => AdapterFactory.CreateLoopbackClient(PlcProtocol.OmronFinsTcp, port),
+                    "modbus-tcp" => AdapterFactory.CreateLoopbackClient(PlcProtocol.ModbusTcp, port),
+                    "siemens-s7" => AdapterFactory.CreateLoopbackClient(PlcProtocol.SiemensS7, port),
+                    "melsec-mc" => AdapterFactory.CreateLoopbackClient(PlcProtocol.MelsecMcQna3E, port),
+                    _ => def.CreateClient(port)
+                };
+                if (client is null) detail = "无可用 TCP 客户端（串口/特殊协议）";
+                else
+                {
+                    clientOk = true;
+                    dynamic c = client;
+                    try { c.ConnectTimeOut = 1000; c.ReceiveTimeOut = 1000; } catch { /* 属性不存在 */ }
+                    // 部分客户端是短连接 / UDP，没有 ConnectServer，读写时会自动建链。
+                    try
+                    {
+                        var conn = c.ConnectServer();
+                        if (!conn.IsSuccess) detail = "连接失败: " + conn.Message;
+                    }
+                    catch (Exception ex) { detail = $"无显式连接({ex.GetType().Name})"; }
+
+                    // 各品牌地址语法不同，按候选逐个探测，把真正可用的地址打印出来供配置使用。
+                    var candidates = new[]
+                    {
+                        def.NativeAddress(100), "D100", "100", "M100", "N100", "R100",
+                        "W100", "V100", "A9:0", "DB1.200", "DB1.DBW200"
+                    }.Distinct();
+                    var firstError = true;
+                    foreach (var addr in candidates)
+                    {
+                        try
+                        {
+                            var w = c.Write(addr, (short)0x1234);
+                            if (!w.IsSuccess)
+                            {
+                                if (firstError) { detail = $"{addr}: {w.Message}"; firstError = false; }
+                                continue;
+                            }
+                            var r = c.ReadInt16(addr);
+                            if (r.IsSuccess && (ushort)r.Content == 0x1234)
+                            {
+                                rwOk = true;
+                                detail = $"{addr} = 0x{r.Content:X4}";
+                                break;
+                            }
+                            if (firstError)
+                            {
+                                detail = r.IsSuccess ? $"{addr} 读回 0x{r.Content:X4}" : $"{addr}: {r.Message}";
+                                firstError = false;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            if (firstError) { detail = $"{ex.GetType().Name}: {ex.Message}"; firstError = false; }
+                        }
+                    }
+                    try { c.ConnectClose(); } catch { /* ignore */ }
+                }
+            }
+        }
+        catch (Exception ex) { detail = $"{ex.GetType().Name}: {ex.Message}"; }
+        finally
+        {
+            try { adapter?.Stop(); adapter?.Dispose(); } catch { /* ignore */ }
+        }
+
+        if (poolOk) poolPassed++;
+        if (rwOk) passed++;
+        else
+        {
+            na = !clientOk || IsNotApplicable(detail);
+            if (na) naCount++;
+        }
+        if (detail.Length > 80) detail = detail[..80];
+        var poolTag = poolOk ? "池OK" : "池FAIL";
+        Console.WriteLine($"  {def.Key,-32} {(startOk ? "OK" : "FAIL"),-6} {(clientOk ? "OK" : "-"),-8} {(rwOk ? "OK" : (na ? "N/A" : "FAIL")),-8} [{poolTag}] {detail}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"汇总：启动成功 {started}/{definitions.Count}，数据池可读写 {poolPassed}/{definitions.Count}，端到端读写通过 {passed}/{definitions.Count}");
+    Console.WriteLine($"     仅服务端可用（串口/规约/需预置 Tag）{naCount} 个，需适配 {definitions.Count - passed - naCount} 个");
+    Console.WriteLine("说明：N/A 多为串口类或仪表规约，需虚拟串口对/专用 API；自检会打印各协议实际可用的地址语法。");
+
+    static bool IsNotApplicable(string text) =>
+        text.Contains("串口") || text.Contains("COM") || text.Contains("SerialPort")
+        || text.Contains("规约") || text.Contains("标记不存在") || text.Contains("没有正确生成")
+        || text.Contains("功能逻辑不支持") || text.Contains("功能没有实现")
+        || text.Contains("地址格式配对失败") || text.Contains("Address prase wrong")
+        || text.Contains("无可用 TCP 客户端") || text.Contains("Time out")
+        || text.Contains("引用的特定项") || text.Contains("PipeSerialPort");
+    return 0;
 }

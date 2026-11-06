@@ -83,13 +83,35 @@ public static class AdapterFactory
         ("melsec-mc", "三菱 MC Qna-3E", 6000, "D3000")
     };
 
+    private static readonly Lazy<IReadOnlyList<ProtocolDefinition>> AllCache = new(BuildAll);
+
+    /// <summary>4 个强类型适配器 + HSL 程序集里自动发现的全部虚拟设备服务端。</summary>
+    public static IReadOnlyList<ProtocolDefinition> All => AllCache.Value;
+
+    public static ProtocolDefinition? FindDefinition(string key) =>
+        All.FirstOrDefault(d => string.Equals(d.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    private static IReadOnlyList<ProtocolDefinition> BuildAll()
+    {
+        var list = new List<ProtocolDefinition>
+        {
+            new() { Key = "omron-fins-tcp", Name = "欧姆龙 FINS/TCP", Category = "PLC", ServerType = typeof(OmronFinsServer), ClientType = typeof(OmronFinsNet), DefaultPort = 9600, NativeAddress = o => $"D{o}", AddressExample = "D3000", Order = WordByteOrder.BigEndian, LengthUnit = ReadLengthUnit.Word },
+            new() { Key = "modbus-tcp", Name = "Modbus TCP", Category = "PLC", ServerType = typeof(ModbusTcpServer), ClientType = typeof(ModbusTcpNet), DefaultPort = 502, NativeAddress = o => $"{o}", AddressExample = "3000", Order = WordByteOrder.BigEndian, LengthUnit = ReadLengthUnit.Word },
+            new() { Key = "siemens-s7", Name = "西门子 S7-1200 虚拟", Category = "PLC", ServerType = typeof(SiemensS7Server), ClientType = typeof(SiemensS7Net), DefaultPort = 102, NativeAddress = o => $"DB1.DBW{o * 2}", AddressExample = "DB1.DBW0", Order = WordByteOrder.BigEndian, LengthUnit = ReadLengthUnit.Byte },
+            new() { Key = "melsec-mc", Name = "三菱 MC Qna-3E", Category = "PLC", ServerType = typeof(MelsecMcServer), ClientType = typeof(MelsecMcNet), DefaultPort = 6000, NativeAddress = o => $"D{o}", AddressExample = "D3000", Order = WordByteOrder.LittleEndian, LengthUnit = ReadLengthUnit.Word }
+        };
+        list.AddRange(ProtocolCatalog.All);
+        return list;
+    }
+
     public static IPlcAdapter Create(string key, AdapterOptions options) => key switch
     {
         "omron-fins-tcp" => new OmronFinsTcpAdapter(options),
         "modbus-tcp" => new ModbusTcpAdapter(options),
         "siemens-s7" => new SiemensS7Adapter(options),
         "melsec-mc" => new MelsecMcAdapter(options),
-        _ => throw new NotSupportedException($"未注册的协议适配器: {key}")
+        _ => new GenericAdapter(ProtocolCatalog.Find(key)
+             ?? throw new NotSupportedException($"未注册的协议适配器: {key}，用 --list 查看全部可用 key"), options)
     };
 
     public static object CreateLoopbackClient(PlcProtocol protocol, int port) => protocol switch
