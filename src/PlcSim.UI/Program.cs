@@ -126,6 +126,10 @@ internal static class Program
             if (File.Exists(tempPath)) File.Delete(tempPath);
             Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk}");
 
+            var deviceOk = vm.DevicePoints.Count >= 20
+                           && vm.DevicePoints.Any(r => r.Address.StartsWith("DB1.", StringComparison.OrdinalIgnoreCase))
+                           && vm.DevicePoints.Any(r => r.DeviceKey == "h5u");
+            Console.WriteLine($"设备监视：{vm.DevicePoints.Count} 行点位，含 S7 DB1 原生地址与 h5u 分组");
             var followOk = vm.Agent.Events.Count >= 1 && vm.Agent.RecentWrites.Count >= 1;
             Console.WriteLine($"Agent 跟随：事件 {vm.Agent.Events.Count} 条，最近写入 {vm.Agent.RecentWrites.Count} 条");
             vm.Agent.FollowEnabled = false;
@@ -135,8 +139,8 @@ internal static class Program
             window.Close();
             AgentActivityLog.PathOverride = null;
             try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
-            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk;
-            Console.WriteLine(passed ? "命令链路 + 地址编辑链路 + Agent 跟随 OK" : "校验失败");
+            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk;
+            Console.WriteLine(passed ? "命令链路 + 地址编辑 + Agent 跟随 + 设备监视 OK" : "校验失败");
             return passed ? 0 : 1;
         }
         catch (Exception ex)
@@ -158,12 +162,13 @@ internal static class Program
 
         var result = session.Start();
         var runningCount = session.Adapters.Count;
+        var device = session.GetDevice();   // P2 后行为引擎按设备跑，读默认设备自己的点位
         Thread.Sleep(1200);
-        var heartbeat = session.GetWord(config.Behavior.Points.HeartbeatFromPlc);
+        var heartbeat = device?.ReadPoint("HeartbeatFromPlc") ?? 0;
         session.ManualTrigger(1);
         Thread.Sleep(1700);
-        var resultCode = session.GetWord(config.Behavior.Points.ResultInv);
-        var productCode = session.GetWord(config.Behavior.Points.ProductCodeInv);
+        var resultCode = device?.ReadPoint("ResultInv") ?? 0;
+        var productCode = session.DeviceRead(null, "ProductCodeInv");
         session.Stop();
         session.Dispose();
 

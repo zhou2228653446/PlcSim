@@ -14,6 +14,7 @@ public sealed class BehaviorEngine : IDisposable
     private readonly IReadOnlyList<IPlcAdapter> _adapters;
     private readonly BehaviorOptions _options;
     private readonly string _primaryKey;
+    private readonly PlcDevice? _device;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private ushort _lastInvTrigger;
@@ -32,12 +33,14 @@ public sealed class BehaviorEngine : IDisposable
     public ScenarioKind Scenario { get; private set; } = ScenarioKind.OK;
     public FaultKind Fault { get; private set; } = FaultKind.None;
 
-    public BehaviorEngine(PlcMemory memory, IReadOnlyList<IPlcAdapter> adapters, BehaviorOptions options, string primaryKey = "omron-fins-tcp")
+    public BehaviorEngine(PlcMemory memory, IReadOnlyList<IPlcAdapter> adapters, BehaviorOptions options,
+                          string primaryKey = "omron-fins-tcp", PlcDevice? device = null)
     {
         _memory = memory;
         _adapters = adapters;
         _options = options;
         _primaryKey = primaryKey;
+        _device = device;
         Scenario = ParseScenario(options.Scenario);
         _loop = Task.Run(RunAsync);
     }
@@ -67,16 +70,30 @@ public sealed class BehaviorEngine : IDisposable
             {
                 if (!Paused)
                 {
-                    PullFromServers();
-                    Step();
-
-                    if (DateTime.UtcNow >= nextHeartbeat)
+                    if (_device is null)
                     {
-                        TickHeartbeat();
-                        nextHeartbeat = DateTime.UtcNow.AddMilliseconds(_options.HeartbeatMs);
-                    }
+                        PullFromServers();
+                        Step();
 
-                    if (_fault != FaultKind.FreezeOutput) PushChangedPoints();
+                        if (DateTime.UtcNow >= nextHeartbeat)
+                        {
+                            TickHeartbeat();
+                            nextHeartbeat = DateTime.UtcNow.AddMilliseconds(_options.HeartbeatMs);
+                        }
+
+                        if (_fault != FaultKind.FreezeOutput) PushChangedPoints();
+                    }
+                    else
+                    {
+                        // P2：按设备跑，只回读 / 写本设备的点位与协议数据池，不广播
+                        DevicePull();
+                        DeviceStep();
+                        if (DateTime.UtcNow >= nextHeartbeat)
+                        {
+                            DeviceTickHeartbeat();
+                            nextHeartbeat = DateTime.UtcNow.AddMilliseconds(_options.HeartbeatMs);
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -208,6 +225,14 @@ public sealed class BehaviorEngine : IDisposable
     /// <summary>手动 set 后立刻全量推送产品码区段，供交互调试。</summary>
     public void PushProductCodes(bool log = true)
     {
+        if (_device is not null)
+        {
+            _device.FlushRange("ProductCodeInv", 25);
+            _device.FlushRange("ProductCodeDim", 25);
+            _device.FlushRange("ProductCodeMark", 25);
+            if (log) Emit("产品码区段已推送到本设备");
+            return;
+        }
         var p = _options.Points;
         foreach (var adapter in _adapters.Where(a => a.IsStarted))
         {
@@ -218,6 +243,75 @@ public sealed class BehaviorEngine : IDisposable
             }
         }
         if (log) Emit("产品码区段已推送到全部协议");
+    }
+
+    // ---- P2：按设备独立运行的行为逻辑 ----
+
+    private static readonly string[] PcPointNames = { "HeartbeatFromPc", "TriggerInv", "TriggerDim" };
+
+    /// <summary>只从本设备的协议数据池回读上位机写入的点位。</summary>
+    private void DevicePull()
+    {
+        foreach (var name in PcPointNames)
+            if (_device!.PointMap.ContainsKey(name)) _device.PullFromAdapter(name);
+    }
+
+    private void DeviceStep()
+    {
+        var device = _device!;
+        var inv = device.ReadPoint("TriggerInv");
+        var dim = device.ReadPoint("TriggerDim");
+
+        if (inv != 0 && _lastInvTrigger == 0)
+        {
+            _pendingAt = DateTime.UtcNow.AddMilliseconds(_options.TriggerDelayMs);
+            _pendingSlot = Math.Clamp((int)inv - 1, 0, 7);
+            Emit($"耐压触发上升沿 inv={inv} -> slot={_pendingSlot}，{_options.TriggerDelayMs}ms 后写产品码");
+        }
+        if (dim != 0 && _lastDimTrigger == 0)
+        {
+            _pendingAt ??= DateTime.UtcNow.AddMilliseconds(_options.TriggerDelayMs);
+            Emit($"尺寸触发上升沿 dim={dim}");
+        }
+
+        _lastInvTrigger = inv;
+        _lastDimTrigger = dim;
+
+        if (_pendingAt is not null && DateTime.UtcNow >= _pendingAt)
+        {
+            _pendingAt = null;
+            _sequence++;
+            var code = $"SN{DateTime.Now:yyyyMMdd}{_sequence:D5}";
+            device.WriteProductCode("ProductCodeInv", _pendingSlot, code);
+            device.WriteProductCode("ProductCodeDim", _pendingSlot, code);
+            device.WriteProductCode("ProductCodeMark", _pendingSlot, code);
+            Emit($"写入产品码 {code} @ slot={_pendingSlot}");
+
+            if (Scenario != ScenarioKind.Timeout)
+            {
+                var result = Scenario switch
+                {
+                    ScenarioKind.OK => (ushort)1,
+                    ScenarioKind.NG => (ushort)2,
+                    ScenarioKind.Abnormal => (ushort)3,
+                    ScenarioKind.StickyNG => (ushort)2,
+                    _ => (ushort)1
+                };
+                device.WritePoint("ResultInv", result);
+                device.WritePoint("ResultDim", result);
+                device.WritePoint("HoldInv", 1);
+                device.WritePoint("HoldDim", 1);
+                Emit($"结果码 = {result}（{Scenario}）");
+            }
+        }
+    }
+
+    private void DeviceTickHeartbeat()
+    {
+        if (Fault == FaultKind.HeartbeatStop) return;
+        _plcHeartbeat++;
+        _device!.WritePoint("HeartbeatFromPlc", _plcHeartbeat);
+        _device.WritePoint("HeartbeatFromPlcDim", _plcHeartbeat);
     }
 
     private void Emit(string message) => Log?.Invoke($"[behavior] {message}");

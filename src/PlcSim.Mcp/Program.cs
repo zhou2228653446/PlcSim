@@ -122,6 +122,12 @@ internal static class Program
         static int ErrorCode(JsonObject response) =>
             response["error"]?["code"]?.GetValue<int>() ?? 0;
 
+        static int ValueOf(JsonObject response)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(TextOf(response), "\"value\":(\\d+)");
+            return match.Success ? int.Parse(match.Groups[1].Value) : -1;
+        }
+
         // --- 协议层 ---
         var init = Call("initialize", new JsonObject { ["protocolVersion"] = "2024-11-05", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "selftest", ["version"] = "1.0" } });
         Check("initialize 返回协议版本", () => init["result"]?["protocolVersion"]?.GetValue<string>() == "2024-11-05");
@@ -216,6 +222,23 @@ internal static class Program
 
         var deviceScript = Call("tools/call", Tool("plc_run_script", new JsonObject { ["script"] = "WRITE h5u:TriggerInv 9\nREAD h5u:TriggerInv $h\nEND" }));
         Check("脚本 device:address 语法可用", () => !IsError(deviceScript) && TextOf(deviceScript).Contains("\"h\":9"));
+
+        // P2：每台设备一个独立行为引擎，各自心跳自增，触发只影响自己
+        Call("tools/call", Tool("plc_set_scenario", new JsonObject { ["scenario"] = "OK" }));
+        Thread.Sleep(1300);
+        var hbInv = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "HeartbeatFromPlc" })));
+        var hbS7 = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "HeartbeatFromPlc" })));
+        var hbH5u = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "h5u", ["address"] = "HeartbeatFromPlc" })));
+        Check("三台设备各自心跳自增（独立行为引擎）", () => hbInv > 0 && hbS7 > 0 && hbH5u > 0);
+
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "inv-plc", ["address"] = "ResultInv", ["value"] = 0 }));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "ResultInv", ["value"] = 0 }));
+        Call("tools/call", Tool("plc_device_write", new JsonObject { ["device"] = "s7-plc", ["address"] = "TriggerInv", ["value"] = 1 }));
+        Thread.Sleep(1300);
+        var resS7 = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "s7-plc", ["address"] = "ResultInv" })));
+        var resInv = ValueOf(Call("tools/call", Tool("plc_device_read", new JsonObject { ["device"] = "inv-plc", ["address"] = "ResultInv" })));
+        Check("s7-plc 独立触发产生结果码 1", () => resS7 == 1);
+        Check("inv-plc 结果未被 s7-plc 触发影响", () => resInv == 0);
 
         var stopped = Call("tools/call", Tool("plc_stop"));
         Check("plc_stop 停止服务", () => TextOf(stopped).Contains("\"running\":false") && !session.IsRunning);

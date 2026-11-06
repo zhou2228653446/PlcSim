@@ -56,6 +56,23 @@ public sealed class PointEditRow : INotifyPropertyChanged
     }
 }
 
+public sealed class DevicePointRow : INotifyPropertyChanged
+{
+    private string _valueText = "0";
+    public required string DeviceKey { get; init; }
+    public required string Protocol { get; init; }
+    public required string PointName { get; init; }
+    public required string Address { get; init; }
+    public required string Area { get; init; }
+    public required string Kind { get; init; }
+    public string ValueText
+    {
+        get => _valueText;
+        set { if (_valueText == value) return; _valueText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueText))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SimulatorSession _session;
@@ -96,7 +113,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<WatchRow> Watch { get; } = new();
     public ObservableCollection<TemplateRow> Templates { get; } = new();
     public ObservableCollection<PointEditRow> PointRows { get; } = new();
+    public ObservableCollection<DevicePointRow> DevicePoints { get; } = new();
     public ObservableCollection<string> Logs { get; } = new();
+    public string DevicesSummary => $"{_session.Devices.Count} 台设备 · " + string.Join("  |  ",
+        _session.Devices.Select(d => $"{d.Key} [{d.Value.ProtocolKey}] 区: {string.Join(",", d.Value.Space.Areas)}"));
     public ObservableCollection<string> Scenarios { get; } = new(Enum.GetNames<ScenarioKind>());
     public ObservableCollection<string> Faults { get; } = new(Enum.GetNames<FaultKind>());
 
@@ -129,6 +149,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         BuildTemplates();
         BuildPointRows();
         RebuildWatch();
+        BuildDevicePoints();
 
         StartCommand = new RelayCommand(_ => Start());
         StopCommand = new RelayCommand(_ => Stop());
@@ -244,6 +265,35 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Watch.Clear();
         foreach (var p in PointRows)
             Watch.Add(new WatchRow { Name = p.Name, Offset = p.Offset, Note = p.IsCustom ? "自定义 · " + p.Note : p.Note });
+    }
+
+    /// <summary>P3：按设备分组展开各自的点位与原生地址，变量监视不再只有一份全局 D 区。</summary>
+    private void BuildDevicePoints()
+    {
+        foreach (var (key, device) in _session.Devices)
+        {
+            foreach (var (name, address) in device.Points)
+            {
+                DevicePoints.Add(new DevicePointRow
+                {
+                    DeviceKey = key,
+                    Protocol = device.ProtocolKey,
+                    PointName = name,
+                    Address = address.Raw,
+                    Area = address.Area,
+                    Kind = address.Kind.ToString()
+                });
+            }
+        }
+    }
+
+    private void RefreshDevicePoints()
+    {
+        foreach (var row in DevicePoints)
+        {
+            var value = _session.GetDevice(row.DeviceKey)?.ReadPoint(row.PointName) ?? 0;
+            row.ValueText = $"{value}  (0x{value:X4})";
+        }
     }
 
     private void SyncConfigFromUi()
@@ -364,6 +414,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var enabled = Protocols.Count(r => r.Enabled);
         FooterText = $"HSL 12.9.1 · 协议 {Protocols.Count} 个 / 已勾选 {enabled} / 运行中 {_session.Adapters.Count} · 心跳 {heartbeat} · 场景 {SelectedScenario} · 故障 {SelectedFault} · 主协议 {_session.Config.Primary}";
         Script.RefreshStatus();
+        RefreshDevicePoints();
     }
 
     private void OnLog(string message) => Dispatcher.UIThread.Post(() => AddLog(message));

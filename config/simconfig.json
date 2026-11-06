@@ -43,8 +43,17 @@
       "Order": "BigEndian",
       "PointMap": {
         "HeartbeatFromPc": "DB1.DBW6000",
+        "HeartbeatFromPlc": "DB1.DBW6042",
+        "HeartbeatFromPlcDim": "DB1.DBW6044",
         "TriggerInv": "DB1.DBW6020",
+        "TriggerDim": "DB1.DBW6022",
         "ResultInv": "DB1.DBW2",
+        "ResultDim": "DB1.DBW4",
+        "HoldInv": "DB1.DBW6",
+        "HoldDim": "DB1.DBW8",
+        "ProductCodeInv": "DB1.DBW6100",
+        "ProductCodeDim": "DB1.DBW6200",
+        "ProductCodeMark": "DB1.DBW6300",
         "StartBit": "M100.3"
       }
     },
@@ -58,8 +67,17 @@
       "Order": "BigEndian",
       "PointMap": {
         "HeartbeatFromPc": "3000",
+        "HeartbeatFromPlc": "3021",
+        "HeartbeatFromPlcDim": "4013",
         "TriggerInv": "3010",
-        "ResultInv": "3001"
+        "TriggerDim": "4006",
+        "ResultInv": "3001",
+        "ResultDim": "4001",
+        "HoldInv": "3020",
+        "HoldDim": "4012",
+        "ProductCodeInv": "3065",
+        "ProductCodeDim": "4057",
+        "ProductCodeMark": "5009"
       }
     }
   },

@@ -261,7 +261,7 @@ MCP    plc_list_devices / plc_device_read / plc_device_write（device + 点位�
 
 **向后兼容**：配置里没有 `Devices` 段时自动建一个 `default` 单设备，点位从旧的 `Behavior.Points` 生成（仍是 D 区），旧配置 / 旧脚本 / 旧自检全部照跑。
 
-验证（`PlcSim.Mcp --selftest`，**44/44**）：
+验证（`PlcSim.Mcp --selftest`，P0+P1 阶段 44/44；P2 后 47/47）：
 
 ```
 plc_list_devices 返回 3 台设备；S7 用 DB1、Modbus 用 Holding 区
@@ -272,7 +272,28 @@ plc_list_devices 返回 3 台设备；S7 用 DB1、Modbus 用 Holding 区
 无 Devices 配置时退化为单设备兼容
 ```
 
-⚠️ **边界（P2/P3 未做，别误以为全改完了）**：内置行为引擎仍按旧的全局 `Behavior.Points` 跑，UI 尚未按设备分组；`AddressTemplate` 降级为「未映射地址的格式化兜底」，不再是地址模型。要让心跳/触发/结果也按设备分开，需要把 `BehaviorEngine` 改成按 `PlcDevice` 实例化。
+## P2：行为引擎按设备独立运行
+
+- `BehaviorEngine` 新增**设备模式**：每台 `PlcDevice` 一个实例，各自跑心跳 / 触发上升沿 / 1s 延迟 / 结果码 / 产品码，只回读与写自己的协议数据池
+- `SimulatorSession` 维护 `_behaviors` 字典，场景 / 故障 / 脚本暂停广播到全部设备；`Behavior` 属性返回主设备实例，保持旧 API 兼容
+- 不带设备前缀的脚本写入、旧 `plc_read` / `plc_write` 改为**只写默认设备**（`WriteLegacyWord`），彻底去掉广播
+- `AddressTemplate` 降级为「PointMap 未映射地址的格式化兜底」，不再是地址模型
+
+验证（`PlcSim.Mcp --selftest`，**47/47**）：
+
+```
+三台设备各自心跳自增（独立行为引擎）
+只触发 s7-plc → s7-plc 结果码 1，inv-plc 仍为 0
+写 inv-plc 后 h5u / s7-plc 均不受影响
+位地址 M100.3 可读写、脚本 device:address 语法可用
+无 Devices 配置仍退化为单设备兼容
+```
+
+## P3：UI 按设备分组监视
+
+第 5 个 Tab「**设备监视**」：按设备分组列出协议 / 逻辑点位 / **原生地址（各自区，如 `DB1.DBW6020`、`3010`）** / 区名 / 类型 / 实时值，300ms 刷新（当前 32 行）。「地址配置」Tab 已明确标注模板只是兜底。`--headless` 验证 32 行点位含 S7 的 DB1 地址与 h5u 分组。
+
+⚠️ 仍保留的兼容层：全局 `PlcMemory` 只用于旧 UI 变量监视与不带前缀脚本的镜像同步，行为引擎已不再写它。
 
 ## 交互命令（控制台）
 

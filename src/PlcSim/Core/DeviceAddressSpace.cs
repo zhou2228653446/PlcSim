@@ -294,5 +294,90 @@ public sealed class PlcDevice
         Space.WriteWord(address.Area, address.Offset, word);
     }
 
+    /// <summary>只读写已映射的逻辑点位；缺失点位返回 0 / 忽略写入，行为引擎用它避免伪造地址。</summary>
+    public ushort ReadPoint(string name) => PointMap.ContainsKey(name) ? ReadWord(name) : (ushort)0;
+
+    public void WritePoint(string name, ushort value)
+    {
+        if (PointMap.ContainsKey(name)) WriteWord(name, value);
+    }
+
+    /// <summary>兼容旧的 D 区偏移写入：只写本设备，不再广播到其它协议。</summary>
+    public void WriteLegacyWord(int offset, ushort value)
+    {
+        var address = new PlcAddress
+        {
+            Area = DefaultArea,
+            Offset = offset,
+            Raw = string.Format(AddressTemplate, offset * AddressScale)
+        };
+        Space.WriteWord(address.Area, offset, value);
+        PushToAdapter(address);
+    }
+
+    public ushort ReadLegacyWord(int offset)
+    {
+        var address = new PlcAddress
+        {
+            Area = DefaultArea,
+            Offset = offset,
+            Raw = string.Format(AddressTemplate, offset * AddressScale)
+        };
+        if (Adapter is { IsStarted: true })
+        {
+            var result = Adapter.ReadRaw(address.Raw, Adapter.LengthForWords(1));
+            if (result.Ok && result.Value is { Length: >= 2 })
+            {
+                var bytes = result.Value;
+                var word = Space.Order == WordByteOrder.BigEndian
+                    ? (ushort)((bytes[0] << 8) | bytes[1])
+                    : (ushort)((bytes[1] << 8) | bytes[0]);
+                Space.WriteWord(address.Area, offset, word);
+            }
+        }
+        return Space.ReadWord(address.Area, offset);
+    }
+
+    /// <summary>把一段字一次性推到本设备的协议数据池（产品码等批量写入用）。</summary>
+    public void FlushRange(string pointName, int wordCount, int slot = 0)
+    {
+        if (!PointMap.TryGetValue(pointName, out var address)) return;
+        var adapter = Adapter;
+        if (adapter is null || !adapter.IsStarted) return;
+        var bytes = new byte[wordCount * 2];
+        for (var i = 0; i < wordCount; i++)
+        {
+            var word = Space.ReadWord(address.Area, address.Offset + slot * 25 + i);
+            if (Space.Order == WordByteOrder.BigEndian)
+            {
+                bytes[i * 2] = (byte)(word >> 8);
+                bytes[i * 2 + 1] = (byte)word;
+            }
+            else
+            {
+                bytes[i * 2] = (byte)word;
+                bytes[i * 2 + 1] = (byte)(word >> 8);
+            }
+        }
+        adapter.WriteRaw(NativeAddress(address), bytes);
+    }
+
+    /// <summary>STRING[49]：每元素 25 个 UTF-16 字，字内小端 CDAB。</summary>
+    public void WriteProductCode(string pointName, int slot, string code)
+    {
+        if (!PointMap.TryGetValue(pointName, out var address)) return;
+        var chars = new char[25];
+        var source = code.Take(25).ToArray();
+        Array.Copy(source, chars, source.Length);
+        var bytes = Encoding.Unicode.GetBytes(chars);
+        for (var i = 0; i < 25; i++)
+        {
+            var low = bytes[i * 2];
+            var high = bytes[i * 2 + 1];
+            Space.WriteWord(address.Area, address.Offset + slot * 25 + i, (ushort)((low << 8) | high));
+        }
+        FlushRange(pointName, 25, slot);
+    }
+
     public IReadOnlyList<KeyValuePair<string, PlcAddress>> Points => PointMap.ToList();
 }

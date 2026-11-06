@@ -56,6 +56,7 @@ public sealed class SimulatorSession : IDisposable
     private readonly Dictionary<string, PlcDevice> _devices = new(StringComparer.OrdinalIgnoreCase);
     private PlcMemory? _memory;
     private BehaviorEngine? _behavior;
+    private readonly Dictionary<string, BehaviorEngine> _behaviors = new();
     private bool _behaviorPaused;
 
     public event Action<string>? Log;
@@ -244,10 +245,17 @@ public sealed class SimulatorSession : IDisposable
             device.Adapter = _adapters.FirstOrDefault(a => a.Key == device.ProtocolKey);
             if (device.Adapter is not null) device.Space.Order = device.Adapter.Order;
         }
-        _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary);
-        _behavior.Paused = _behaviorPaused;
-        _behavior.Log += Emit;
-        var message = $"已启动 {_adapters.Count}/{selected.Count} 个协议，主协议 {Config.Primary}，场景 {_behavior.Scenario}";
+        // P2：每台设备一个独立行为引擎，各自跑自己的心跳/触发/结果，不再共享全局点位
+        foreach (var device in _devices.Values)
+        {
+            var key = device.Key;
+            var behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary, device);
+            behavior.Paused = _behaviorPaused;
+            behavior.Log += message => Emit($"[{key}] {message}");
+            _behaviors[key] = behavior;
+        }
+        _behavior = _behaviors.Values.FirstOrDefault();
+        var message = $"已启动 {_adapters.Count}/{selected.Count} 个协议，{_behaviors.Count} 台设备独立行为引擎，主协议 {Config.Primary}，场景 {_behavior?.Scenario}";
         Emit(message);
         return SimResult.Success(message);
     }
@@ -255,7 +263,8 @@ public sealed class SimulatorSession : IDisposable
     public void Stop()
     {
         var hadRunning = _adapters.Count > 0;
-        _behavior?.Dispose();
+        foreach (var behavior in _behaviors.Values) behavior.Dispose();
+        _behaviors.Clear();
         _behavior = null;
         foreach (var adapter in _adapters)
         {
@@ -317,28 +326,22 @@ public sealed class SimulatorSession : IDisposable
     public void SetBehaviorPaused(bool paused)
     {
         _behaviorPaused = paused;
-        if (_behavior is not null) _behavior.Paused = paused;
+        foreach (var behavior in _behaviors.Values) behavior.Paused = paused;
     }
 
     /// <summary>脚本写：写统一镜像并立刻推到所有运行中协议的数据池，上位机可读到。</summary>
     public void ScriptWriteWord(int offset, ushort value)
     {
-        Memory.Set(offset, value);
-        foreach (var adapter in _adapters.Where(a => a.IsStarted))
-            adapter.WriteRaw(adapter.NativeWordAddress(offset), Memory.GetBytes(offset, 1, adapter.Order));
+        Memory.Set(offset, value);              // 兼容镜像（旧 UI 变量监视仍读它）
+        GetDevice()?.WriteLegacyWord(offset, value);  // P2：只写默认设备，不再广播到全部协议
     }
 
-    /// <summary>脚本读：优先从主协议数据池回读（上位机刚写入的值），并同步回镜像。</summary>
+    /// <summary>脚本读：只从默认设备自己的协议数据池回读，并同步回兼容镜像。</summary>
     public ushort ScriptReadWord(int offset)
     {
-        var primary = _adapters.FirstOrDefault(a => a.Key == Config.Primary) ?? _adapters.FirstOrDefault();
-        if (primary is null) return Memory.Get(offset);
-        var result = primary.ReadRaw(primary.NativeWordAddress(offset), primary.LengthForWords(1));
-        if (!result.Ok || result.Value is not { Length: >= 2 }) return Memory.Get(offset);
-        var bytes = result.Value;
-        var value = primary.Order == WordByteOrder.BigEndian
-            ? (ushort)((bytes[0] << 8) | bytes[1])
-            : (ushort)((bytes[1] << 8) | bytes[0]);
+        var device = GetDevice();
+        if (device is null) return Memory.Get(offset);
+        var value = device.ReadLegacyWord(offset);
         Memory.Set(offset, value);
         return value;
     }
@@ -372,11 +375,21 @@ public sealed class SimulatorSession : IDisposable
         catch (Exception ex) { return SimResult.Fail($"保存脚本失败：{ex.Message}"); }
     }
 
-    public void SetScenario(ScenarioKind kind) => _behavior?.SetScenario(kind);
-    public void SetFault(FaultKind kind) => _behavior?.SetFault(kind);
+    public void SetScenario(ScenarioKind kind)
+    {
+        foreach (var behavior in _behaviors.Values) behavior.SetScenario(kind);
+    }
+
+    public void SetFault(FaultKind kind)
+    {
+        foreach (var behavior in _behaviors.Values) behavior.SetFault(kind);
+    }
     public void SetWord(int offset, ushort value) => Memory.Set(offset, value);
     public ushort GetWord(int offset) => Memory.Get(offset);
-    public void PushProductCodes() => _behavior?.PushProductCodes();
+    public void PushProductCodes()
+    {
+        foreach (var behavior in _behaviors.Values) behavior.PushProductCodes();
+    }
     /// <summary>模拟上位机写触发：必须写进主协议的数据池，由同步循环回读到镜像，否则会被覆盖。</summary>
     public void ManualTrigger(ushort station = 1)
     {
