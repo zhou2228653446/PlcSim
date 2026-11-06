@@ -123,9 +123,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public ICommand StartCommand { get; }
     public ICommand StopCommand { get; }
-    public ICommand SelectAllCommand { get; }
-    public ICommand SelectNoneCommand { get; }
-    public ICommand SelectDefaultCommand { get; }
+    public ICommand SelectProtocolCommand { get; }
     public ICommand TriggerCommand { get; }
     public ICommand PushCodeCommand { get; }
     public ICommand ClearLogCommand { get; }
@@ -147,6 +145,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Agent.Log += AddLog;
 
         foreach (var row in _session.Rows) Protocols.Add(row);
+        // 单台模型：初始只选中当前 PLC 的协议（Device.Protocol，其次 Primary）
+        var current = _session.Device?.ProtocolKey ?? _session.Config.Primary;
+        foreach (var row in Protocols) row.Enabled = string.Equals(row.Key, current, StringComparison.OrdinalIgnoreCase);
+        foreach (var row in Protocols) HookProtocolRow(row);
         BuildTemplates();
         BuildPointRows();
         RebuildWatch();
@@ -154,9 +156,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         StartCommand = new RelayCommand(_ => Start());
         StopCommand = new RelayCommand(_ => Stop());
-        SelectAllCommand = new RelayCommand(_ => SetAll(true));
-        SelectNoneCommand = new RelayCommand(_ => SetAll(false));
-        SelectDefaultCommand = new RelayCommand(_ => SelectDefault());
+        SelectProtocolCommand = new RelayCommand(key => { if (key is string k) SelectProtocol(k); });
         TriggerCommand = new RelayCommand(_ => _session.ManualTrigger(1));
         PushCodeCommand = new RelayCommand(_ => _session.PushProductCodes());
         ClearLogCommand = new RelayCommand(_ => Logs.Clear());
@@ -383,15 +383,27 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Refresh();
     }
 
-    private void SetAll(bool enabled)
+    /// <summary>单台模型：协议行互斥单选 —— 勾选某一个即取消其它，并同步到会话。</summary>
+    private void HookProtocolRow(ProtocolRow row)
     {
-        foreach (var row in Protocols) row.Enabled = enabled;
+        row.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ProtocolRow.Enabled) && row.Enabled)
+            {
+                foreach (var other in Protocols.Where(r => !ReferenceEquals(r, row)))
+                {
+                    if (other.Enabled) other.Enabled = false;
+                }
+                _session.SelectProtocol(row.Key);
+            }
+        };
     }
 
-    private void SelectDefault()
+    private void SelectProtocol(string key)
     {
-        foreach (var row in Protocols)
-            row.Enabled = row.Key is "omron-fins-tcp" or "modbus-tcp" or "siemens-s7" or "melsec-mc";
+        var row = Protocols.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (row is null) { AddLog($"未知协议 {key}"); return; }
+        row.Enabled = true;   // HookProtocolRow 会完成互斥 + SelectProtocol
     }
 
     private void ResetMemory()
@@ -409,10 +421,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
         _session.RefreshStatus();
         IsRunning = _session.IsRunning;
-        StatusText = IsRunning ? $"运行中 · {_session.Adapters.Count} 个协议" : "已停止";
+        var running = _session.Adapters.FirstOrDefault();
+        StatusText = IsRunning && running is not null ? $"运行中 · {running.Key} @ :{running.Port}" : "已停止";
         var heartbeat = _session.GetWord(_session.Config.Behavior.Points.HeartbeatFromPlc);
-        var enabled = Protocols.Count(r => r.Enabled);
-        FooterText = $"HSL 12.9.1 · 协议 {Protocols.Count} 个 / 已勾选 {enabled} / 运行中 {_session.Adapters.Count} · 心跳 {heartbeat} · 场景 {SelectedScenario} · 故障 {SelectedFault} · 主协议 {_session.Config.Primary}";
+        var selected = Protocols.FirstOrDefault(r => r.Enabled);
+        FooterText = $"HSL 12.9.1 · 单台 PLC：{(selected is null ? "未选协议" : $"{selected.Key} @ :{selected.Port}{(IsRunning ? "（运行中）" : "（未启动）")}")} · 心跳 {heartbeat} · 场景 {SelectedScenario} · 故障 {SelectedFault}";
         Script.RefreshStatus();
         RefreshDevicePoints();
     }

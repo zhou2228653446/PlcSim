@@ -92,8 +92,16 @@ internal static class Program
                      ?? throw new InvalidOperationException("DataContext 未绑定 MainViewModel");
 
             Console.WriteLine($"XAML 加载 OK：协议行 {vm.Protocols.Count}，监视点位 {vm.Watch.Count}，地址模板 {vm.Templates.Count}，点位行 {vm.PointRows.Count}");
-            vm.SelectDefaultCommand.Execute(null);
-            var enabled = vm.Protocols.Count(r => r.Enabled);
+
+            // 单台模型：单选协议，选另一个时互斥且只剩 1 个
+            vm.SelectProtocolCommand.Execute("siemens-s7");
+            var selectedCount = vm.Protocols.Count(r => r.Enabled);
+            var selectedKey = vm.Protocols.FirstOrDefault(r => r.Enabled)?.Key;
+            vm.SelectProtocolCommand.Execute("omron-fins-tcp");
+            var finalCount = vm.Protocols.Count(r => r.Enabled);
+            var finalKey = vm.Protocols.FirstOrDefault(r => r.Enabled)?.Key;
+            var singleOk = selectedCount == 1 && selectedKey == "siemens-s7" && finalCount == 1 && finalKey == "omron-fins-tcp";
+            Console.WriteLine($"协议单选 OK：切 s7 后仅 {selectedCount} 个选中，切回欧姆龙后仅 {finalCount} 个（当前 {finalKey}）");
             vm.TriggerCommand.Execute(null);
             vm.ClearLogCommand.Execute(null);
 
@@ -138,8 +146,8 @@ internal static class Program
             window.Close();
             AgentActivityLog.PathOverride = null;
             try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
-            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk;
-            Console.WriteLine(passed ? "命令链路 + 地址编辑 + Agent 跟随 + 设备监视 OK" : "校验失败");
+            var passed = singleOk && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk;
+            Console.WriteLine(passed ? "命令链路 + 协议单选 + 地址编辑 + Agent 跟随 + 设备监视 OK" : "校验失败");
             return passed ? 0 : 1;
         }
         catch (Exception ex)

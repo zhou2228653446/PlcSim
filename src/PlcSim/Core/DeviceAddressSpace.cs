@@ -222,7 +222,7 @@ public sealed class DeviceAddressSpace
 public sealed class PlcDevice
 {
     public required string Key { get; init; }
-    public required string ProtocolKey { get; init; }
+    public string ProtocolKey { get; set; } = "";   // UI 单选切换当前 PLC 协议时需要可写
     public required DeviceAddressSpace Space { get; init; }
     public Dictionary<string, PlcAddress> PointMap { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string AddressTemplate { get; set; } = "D{0}";

@@ -199,6 +199,19 @@ public sealed class SimulatorSession : IDisposable
             }) ?? new SimConfig();
     }
 
+    /// <summary>UI 单选：把当前唯一这台 PLC 的协议换成 key，其它协议一律不启动。</summary>
+    public SimResult SelectProtocol(string key)
+    {
+        var row = _rows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (row is null) return SimResult.Fail($"未知协议 {key}");
+        Config.Primary = row.Key;
+        if (Config.Device is not null) Config.Device.Protocol = row.Key;
+        if (_device is not null) _device.ProtocolKey = row.Key;
+        foreach (var r in _rows) r.Enabled = string.Equals(r.Key, row.Key, StringComparison.OrdinalIgnoreCase);
+        Emit($"当前 PLC 协议 = {row.Key}（单选；点「启动」生效，只监听 :{row.Port}）");
+        return SimResult.Success($"当前 PLC 协议 = {row.Key}");
+    }
+
     public SimResult Start()
     {
         Stop();
