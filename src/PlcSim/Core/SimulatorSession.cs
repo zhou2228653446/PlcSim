@@ -34,14 +34,14 @@ public sealed class ProtocolRow : INotifyPropertyChanged
     }
 }
 
-/// <summary>点位监视行。</summary>
+/// <summary>变量监视行：独立于地址配置，直接监视当前 PLC 的点位或任意原生地址。</summary>
 public sealed class WatchRow : INotifyPropertyChanged
 {
     private string _valueText = "0";
-    public required string Name { get; init; }
-    public required int Offset { get; init; }
-    public required string Note { get; init; }
-    public string OffsetText => $"D{Offset}";
+    public required string Name { get; init; }          // 显示名：点位名或地址原文
+    public required string AddressText { get; init; }   // 传给 DeviceRead 的点位名或原生地址
+    public required bool IsCustom { get; init; }
+    public string Note { get; init; } = "";
     public string ValueText { get => _valueText; set { if (_valueText == value) return; _valueText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueText))); } }
     public event PropertyChangedEventHandler? PropertyChanged;
 }

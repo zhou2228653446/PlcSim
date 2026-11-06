@@ -90,6 +90,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _newPointName = "";
     private string _newPointOffset = "3100";
     private string _newPointNote = "";
+    private string _newWatchAddress = "";
 
     private static readonly (string Property, string Name, string Note)[] BuiltinPoints =
     {
@@ -134,6 +135,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ICommand ReadWordCommand { get; }
     public ICommand AddPointCommand { get; }
     public ICommand RemovePointCommand { get; }
+    public ICommand AddWatchCommand { get; }
+    public ICommand RemoveWatchCommand { get; }
 
     public MainViewModel()
     {
@@ -166,7 +169,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         WriteWordCommand = new RelayCommand(_ => WriteWord());
         ReadWordCommand = new RelayCommand(_ => ReadWord());
         AddPointCommand = new RelayCommand(_ => AddPoint());
-        RemovePointCommand = new RelayCommand(p => { if (p is PointEditRow row && row.IsCustom) { PointRows.Remove(row); RebuildWatch(); } });
+        RemovePointCommand = new RelayCommand(p => { if (p is PointEditRow row && row.IsCustom) PointRows.Remove(row); });
+        AddWatchCommand = new RelayCommand(_ => AddWatch());
+        RemoveWatchCommand = new RelayCommand(p => RemoveWatch(p));
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _timer.Tick += (_, _) => Refresh();
@@ -195,6 +200,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string NewPointName { get => _newPointName; set => Set(ref _newPointName, value); }
     public string NewPointOffset { get => _newPointOffset; set => Set(ref _newPointOffset, value); }
     public string NewPointNote { get => _newPointNote; set => Set(ref _newPointNote, value); }
+    public string NewWatchAddress { get => _newWatchAddress; set => Set(ref _newWatchAddress, value); }
 
     public string SelectedScenario
     {
@@ -253,19 +259,55 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         row.RemoveCommand = new RelayCommand(p =>
         {
-            if (p is PointEditRow target && target.IsCustom) { PointRows.Remove(target); RebuildWatch(); }
+            if (p is PointEditRow target && target.IsCustom) PointRows.Remove(target);
         });
-        row.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(PointEditRow.Offset) or nameof(PointEditRow.Name)) RebuildWatch();
-        };
+        // 点位编辑只影响地址配置，不再牵动变量监视（监视已独立）
     }
 
     private void RebuildWatch()
     {
+        // 变量监视独立于地址配置：内置点位跟随当前 PLC 的 PointMap（原生地址体系），
+        // 自定义项来自 Config.WatchItems（点位名或任意原生地址），与 PointRows 不再有任何派生关系。
         Watch.Clear();
-        foreach (var p in PointRows)
-            Watch.Add(new WatchRow { Name = p.Name, Offset = p.Offset, Note = p.IsCustom ? "自定义 · " + p.Note : p.Note });
+        var device = _session.Device;
+        if (device is not null)
+        {
+            foreach (var (name, address) in device.Points)
+                Watch.Add(new WatchRow
+                {
+                    Name = name,
+                    AddressText = name,
+                    IsCustom = false,
+                    Note = $"{address.Raw} · {address.Area}"
+                });
+        }
+        foreach (var item in _session.Config.WatchItems)
+            Watch.Add(new WatchRow { Name = item, AddressText = item, IsCustom = true, Note = "自定义监视" });
+    }
+
+    private void AddWatch()
+    {
+        var text = NewWatchAddress.Trim();
+        if (text.Length == 0) { AddLog("请输入要监视的点位名或原生地址（示例 TriggerInv / D3010 / DB1.DBW60 / 3010）"); return; }
+        var device = _session.Device;
+        if (device is null) { AddLog("当前无 PLC 设备，无法添加监视"); return; }
+        try { device.Resolve(text); }
+        catch { AddLog($"监视地址无法解析：{text}"); return; }
+        if (device.PointMap.ContainsKey(text) ||
+            _session.Config.WatchItems.Contains(text, StringComparer.OrdinalIgnoreCase))
+        { AddLog($"已在监视列表：{text}"); return; }
+        _session.Config.WatchItems.Add(text);
+        Watch.Add(new WatchRow { Name = text, AddressText = text, IsCustom = true, Note = "自定义监视" });
+        AddLog($"已添加监视：{text}");
+        NewWatchAddress = "";
+    }
+
+    private void RemoveWatch(object? item)
+    {
+        if (item is not WatchRow row || !row.IsCustom) return;
+        Watch.Remove(row);
+        _session.Config.WatchItems.Remove(row.AddressText);
+        AddLog($"已移除监视：{row.AddressText}");
     }
 
     /// <summary>P3：按设备分组展开各自的点位与原生地址，变量监视不再只有一份全局 D 区。</summary>
@@ -307,6 +349,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _session.Config.CustomPoints = PointRows.Where(r => r.IsCustom)
             .Select(r => new CustomPointConfig { Name = r.Name, Offset = r.Offset, Note = r.Note }).ToList();
 
+        // 独立变量监视：把监视表的自定义项写回配置，保存后重启仍生效
+        _session.Config.WatchItems = Watch.Where(r => r.IsCustom).Select(r => r.AddressText).ToList();
+
         _session.Config.AddressTemplates.Clear();
         foreach (var t in Templates)
             _session.Config.AddressTemplates[t.Key] = new AddressTemplateConfig { Template = t.Template, Scale = t.Scale };
@@ -317,7 +362,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         SyncConfigFromUi();
         var count = _session.ApplyTemplates();
         AddLog($"地址模板 / 点位已即时生效（运行中 {count} 个协议）；点「保存配置」写入文件");
-        RebuildWatch();
     }
 
     private void SaveConfig()
@@ -325,7 +369,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         SyncConfigFromUi();
         var result = _session.SaveConfig();
         AddLog(result.Ok ? $"配置已保存：{result.Message}" : result.Message);
-        RebuildWatch();
     }
 
     private void WriteWord()
@@ -363,8 +406,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         };
         HookPoint(row);
         PointRows.Add(row);
-        RebuildWatch();
-        AddLog($"新增自定义点位 {row.Name} @ D{offset}");
+        AddLog($"新增自定义点位 {row.Name} @ D{offset}（地址配置；如需监视请在「变量监视」里添加）");
         NewPointName = "";
         NewPointNote = "";
     }
@@ -414,16 +456,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void Refresh()
     {
+        // 独立变量监视：从当前 PLC（自己的协议数据池 → 自己的地址空间）回读，不再读旧的全局 D 区镜像
         foreach (var row in Watch)
         {
-            var value = _session.GetWord(row.Offset);
+            ushort value = 0;
+            try { value = _session.DeviceRead(null, row.AddressText); }
+            catch { /* 设备未就绪时显示 0 */ }
             row.ValueText = $"{value}  (0x{value:X4})";
         }
         _session.RefreshStatus();
         IsRunning = _session.IsRunning;
         var running = _session.Adapters.FirstOrDefault();
         StatusText = IsRunning && running is not null ? $"运行中 · {running.Key} @ :{running.Port}" : "已停止";
-        var heartbeat = _session.GetWord(_session.Config.Behavior.Points.HeartbeatFromPlc);
+        ushort heartbeat = 0;
+        try { heartbeat = _session.DeviceRead(null, "HeartbeatFromPlc"); } catch { /* 未就绪 */ }
         var selected = Protocols.FirstOrDefault(r => r.Enabled);
         FooterText = $"HSL 12.9.1 · 单台 PLC：{(selected is null ? "未选协议" : $"{selected.Key} @ :{selected.Port}{(IsRunning ? "（运行中）" : "（未启动）")}")} · 心跳 {heartbeat} · 场景 {SelectedScenario} · 故障 {SelectedFault}";
         Script.RefreshStatus();

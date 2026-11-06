@@ -67,28 +67,37 @@
                 <TabControl Grid.Row="1" Margin="0,0,0,8" Padding="0">
 
                     <TabItem Header="变量监视">
-                        <Grid RowDefinitions="Auto,Auto,*" Margin="8">
-                            <TextBlock Grid.Row="0" Text="实时点位（每 300ms 刷新；当前 PLC 的原生地址见「当前 PLC 地址空间」Tab）" FontSize="13" FontWeight="SemiBold"/>
-                            <Grid Grid.Row="1" ColumnDefinitions="150,86,150,*" Margin="0,8,0,3">
+                        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+                            <TextBlock Grid.Row="0" Text="监视当前 PLC（内置点位随 PointMap 原生地址；300ms 从该 PLC 的协议数据池回读；与地址配置相互独立）"
+                                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <Grid Grid.Row="1" ColumnDefinitions="170,*,170,34" Margin="0,8,0,3">
                                 <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
-                                <TextBlock Grid.Column="1" Text="地址" FontSize="11" Foreground="#888888"/>
+                                <TextBlock Grid.Column="1" Text="原生地址 · 区" FontSize="11" Foreground="#888888"/>
                                 <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
-                                <TextBlock Grid.Column="3" Text="说明" FontSize="11" Foreground="#888888"/>
+                                <TextBlock Grid.Column="3" Text="" FontSize="11"/>
                             </Grid>
                             <ScrollViewer Grid.Row="2">
                                 <ItemsControl ItemsSource="{Binding Watch}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid ColumnDefinitions="150,86,150,*" Margin="0,1">
+                                            <Grid ColumnDefinitions="170,*,170,34" Margin="0,1">
                                                 <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding OffsetText}" FontSize="11" Foreground="#777777"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Note}" FontSize="11" Foreground="#185FA5" FontFamily="Consolas"/>
                                                 <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding Note}" FontSize="11" Foreground="#888888"/>
+                                                <Button Grid.Column="3" Content="×" FontSize="10" Padding="2,0"
+                                                        IsVisible="{Binding IsCustom}"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.RemoveWatchCommand}"
+                                                        CommandParameter="{Binding}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </ScrollViewer>
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
+                                <TextBlock Text="添加监视" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                                <TextBox Text="{Binding NewWatchAddress}" Width="220" Watermark="点位名或地址：TriggerInv / D3010 / 3010" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="添加" Command="{Binding AddWatchCommand}" Padding="10,3" FontSize="11"/>
+                            </StackPanel>
                         </Grid>
                     </TabItem>
 

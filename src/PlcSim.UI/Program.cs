@@ -105,6 +105,17 @@ internal static class Program
             vm.TriggerCommand.Execute(null);
             vm.ClearLogCommand.Execute(null);
 
+            // 独立变量监视：内置行随当前 PLC 的 PointMap；添加/删除自定义监视与地址配置互不影响
+            var watchBuiltIn = vm.Watch.Count;
+            var watchAllNative = vm.Watch.All(r => !string.IsNullOrEmpty(r.AddressText));
+            vm.NewWatchAddress = "D3100";
+            vm.AddWatchCommand.Execute(null);
+            var watchAdded = vm.Watch.Count == watchBuiltIn + 1 && vm.Config.WatchItems.Count == 1;
+            vm.RemoveWatchCommand.Execute(vm.Watch.First(r => r.IsCustom));
+            var watchRemoved = vm.Watch.Count == watchBuiltIn && vm.Config.WatchItems.Count == 0;
+            var watchOk = watchBuiltIn >= 13 && watchAllNative && watchAdded && watchRemoved;
+            Console.WriteLine($"独立变量监视 OK：内置 {watchBuiltIn} 行（全部原生地址），自定义添加 {watchAdded} / 移除 {watchRemoved}");
+
             // 地址模板可编辑：改 S7 模板，验证适配器地址翻译跟着变
             var s7 = vm.Templates.First(t => t.Key == "siemens-s7");
             s7.Template = "DB2.DBW{0}";
@@ -117,12 +128,14 @@ internal static class Program
                 if (native != "DB2.DBW200") return 1;
             }
 
-            // 点位偏移可编辑：改触发点，验证配置对象已更新
+            // 点位偏移可编辑：改触发点，验证配置对象已更新（与变量监视无关，互不影响）
+            var watchCountBeforeEdit = vm.Watch.Count;
             var trigger = vm.PointRows.First(p => p.PropertyName == "TriggerInv");
             trigger.Offset = 3500;
             vm.ApplyTemplatesCommand.Execute(null);
             var editedOffset = vm.Config.Behavior.Points.TriggerInv;
-            Console.WriteLine($"点位编辑 OK：TriggerInv -> D{editedOffset}");
+            var watchUnaffected = vm.Watch.Count == watchCountBeforeEdit;
+            Console.WriteLine($"点位编辑 OK：TriggerInv -> D{editedOffset}；变量监视行数不受影响：{watchUnaffected}");
 
             // 配置持久化往返：写临时文件再读回，不触碰工程配置
             var tempPath = Path.Combine(Path.GetTempPath(), "plcsim_addrtest.json");
@@ -146,8 +159,8 @@ internal static class Program
             window.Close();
             AgentActivityLog.PathOverride = null;
             try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
-            var passed = singleOk && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk;
-            Console.WriteLine(passed ? "命令链路 + 协议单选 + 地址编辑 + Agent 跟随 + 设备监视 OK" : "校验失败");
+            var passed = singleOk && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk && watchOk && watchUnaffected;
+            Console.WriteLine(passed ? "命令链路 + 协议单选 + 独立变量监视 + Agent 跟随 + 设备监视 OK" : "校验失败");
             return passed ? 0 : 1;
         }
         catch (Exception ex)

@@ -115,6 +115,10 @@ public sealed class SimConfig
     /// 不是同时开多台。不配置时退化为旧的全局 D 区兼容模式。
     /// </summary>
     public DeviceConfig? Device { get; set; }
+
+    /// <summary>独立变量监视的自定义项（点位名或原生地址）；内置点位始终随当前 PLC 的 PointMap。</summary>
+    public List<string> WatchItems { get; set; } = new();
+
     public BehaviorOptions Behavior { get; set; } = new();
 }
 
