@@ -17,7 +17,6 @@ public sealed class OmronFinsTcpAdapter(AdapterOptions options)
     public override WordByteOrder Order => WordByteOrder.BigEndian;
     public override ReadLengthUnit LengthUnit => ReadLengthUnit.Word;
     public override string AddressExample => "D3000";
-    public override string NativeWordAddress(int wordOffset) => $"D{wordOffset}";
     public override SimResult<byte[]> ReadRaw(string address, ushort length) =>
         HslConvert.Bytes(((OmronFinsServer)Server).Read(address, length));
     public override SimResult WriteRaw(string address, byte[] data) =>
@@ -33,7 +32,6 @@ public sealed class ModbusTcpAdapter(AdapterOptions options)
     public override string DisplayName => "Modbus TCP";
     public override WordByteOrder Order => WordByteOrder.BigEndian;
     public override string AddressExample => "3000";
-    public override string NativeWordAddress(int wordOffset) => $"{wordOffset}";
     public override SimResult<byte[]> ReadRaw(string address, ushort length) =>
         HslConvert.Bytes(((ModbusTcpServer)Server).Read(address, length));
     public override SimResult WriteRaw(string address, byte[] data) =>
@@ -50,7 +48,6 @@ public sealed class SiemensS7Adapter(AdapterOptions options)
     public override WordByteOrder Order => WordByteOrder.BigEndian;
     public override ReadLengthUnit LengthUnit => ReadLengthUnit.Byte;
     public override string AddressExample => "DB1.DBW0";
-    public override string NativeWordAddress(int wordOffset) => $"DB1.DBW{wordOffset * 2}";
     public override SimResult<byte[]> ReadRaw(string address, ushort length) =>
         HslConvert.Bytes(((SiemensS7Server)Server).Read(address, length));
     public override SimResult WriteRaw(string address, byte[] data) =>
@@ -66,7 +63,6 @@ public sealed class MelsecMcAdapter(AdapterOptions options)
     public override string DisplayName => "三菱 MC Qna-3E";
     public override WordByteOrder Order => WordByteOrder.LittleEndian;
     public override string AddressExample => "D3000";
-    public override string NativeWordAddress(int wordOffset) => $"D{wordOffset}";
     public override SimResult<byte[]> ReadRaw(string address, ushort length) =>
         HslConvert.Bytes(((MelsecMcServer)Server).Read(address, length));
     public override SimResult WriteRaw(string address, byte[] data) =>
@@ -101,18 +97,36 @@ public static class AdapterFactory
             new() { Key = "melsec-mc", Name = "三菱 MC Qna-3E", Category = "PLC", ServerType = typeof(MelsecMcServer), ClientType = typeof(MelsecMcNet), DefaultPort = 6000, NativeAddress = o => $"D{o}", AddressExample = "D3000", Order = WordByteOrder.LittleEndian, LengthUnit = ReadLengthUnit.Word }
         };
         list.AddRange(ProtocolCatalog.All);
+        // 把默认的地址生成函数反推成可编辑的模板字符串（D{0} / DB1.DBW{0}×2 / A9:{0} / {0}）。
+        foreach (var definition in list) definition.DeriveFromNative();
         return list;
     }
 
-    public static IPlcAdapter Create(string key, AdapterOptions options) => key switch
+    /// <summary>按 key 创建适配器，并应用注册表默认模板 + 配置里的可编辑模板覆盖。</summary>
+    public static IPlcAdapter Create(string key, AdapterOptions options)
     {
-        "omron-fins-tcp" => new OmronFinsTcpAdapter(options),
-        "modbus-tcp" => new ModbusTcpAdapter(options),
-        "siemens-s7" => new SiemensS7Adapter(options),
-        "melsec-mc" => new MelsecMcAdapter(options),
-        _ => new GenericAdapter(ProtocolCatalog.Find(key)
-             ?? throw new NotSupportedException($"未注册的协议适配器: {key}，用 --list 查看全部可用 key"), options)
-    };
+        IPlcAdapter adapter = key switch
+        {
+            "omron-fins-tcp" => new OmronFinsTcpAdapter(options),
+            "modbus-tcp" => new ModbusTcpAdapter(options),
+            "siemens-s7" => new SiemensS7Adapter(options),
+            "melsec-mc" => new MelsecMcAdapter(options),
+            _ => new GenericAdapter(ProtocolCatalog.Find(key)
+                 ?? throw new NotSupportedException($"未注册的协议适配器: {key}，用 --list 查看全部可用 key"), options)
+        };
+
+        var definition = FindDefinition(key);
+        if (definition is not null)
+        {
+            adapter.AddressTemplate = definition.AddressTemplate;
+            adapter.AddressScale = definition.AddressScale;
+        }
+        if (!string.IsNullOrWhiteSpace(options.AddressTemplate))
+            adapter.AddressTemplate = options.AddressTemplate;
+        if (options.AddressScale.HasValue && options.AddressScale.Value > 0)
+            adapter.AddressScale = options.AddressScale.Value;
+        return adapter;
+    }
 
     public static object CreateLoopbackClient(PlcProtocol protocol, int port) => protocol switch
     {

@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using Avalonia.Threading;
+using PlcSim.Adapters;
 using PlcSim.Core;
 
 namespace PlcSim.UI;
@@ -15,6 +17,45 @@ public sealed class RelayCommand(Action<object?> execute) : ICommand
     public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 }
 
+/// <summary>可编辑的协议原生地址模板行。</summary>
+public sealed class TemplateRow : INotifyPropertyChanged
+{
+    private string _template = "D{0}";
+    private int _scale = 1;
+    public required string Key { get; init; }
+    public required string Name { get; init; }
+    public string Template { get => _template; set => Set(ref _template, value); }
+    public int Scale { get => _scale; set => Set(ref _scale, value); }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}
+
+/// <summary>可编辑的点位行：内置点位关联 BehaviorPoints 属性名，自定义点位只用于监视。</summary>
+public sealed class PointEditRow : INotifyPropertyChanged
+{
+    private int _offset;
+    private string _name = "";
+    private string _note = "";
+    public string PropertyName { get; init; } = "";
+    public bool IsCustom { get; init; }
+    public string Name { get => _name; set => Set(ref _name, value); }
+    public int Offset { get => _offset; set => Set(ref _offset, value); }
+    public string Note { get => _note; set => Set(ref _note, value); }
+    public ICommand? RemoveCommand { get; set; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}
+
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SimulatorSession _session;
@@ -24,11 +65,35 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _selectedScenario = "OK";
     private string _selectedFault = "None";
     private bool _isRunning;
+    private string _manualOffsetText = "D3010";
+    private string _manualValueText = "1";
+    private string _manualReadText = "";
+    private string _newPointName = "";
+    private string _newPointOffset = "3100";
+    private string _newPointNote = "";
+
+    private static readonly (string Property, string Name, string Note)[] BuiltinPoints =
+    {
+        ("HeartbeatFromPc", "上位机心跳", "上位机→PLC，500ms"),
+        ("HeartbeatFromPlc", "PLC 心跳(耐压)", "PLC→上位机，500ms"),
+        ("HeartbeatFromPlcDim", "PLC 心跳(尺寸)", "PLC→上位机，500ms"),
+        ("TriggerInv", "耐压触发", "上位机→PLC，上升沿"),
+        ("TriggerDim", "尺寸触发", "上位机→PLC，上升沿"),
+        ("ResultInv", "耐压结果", "1=OK 2=NG 3=异常"),
+        ("ResultDim", "尺寸结果", "1=OK 2=NG 3=异常"),
+        ("HoldInv", "保压(耐压)", "PLC 侧"),
+        ("HoldDim", "保压(尺寸)", "PLC 侧"),
+        ("ProductCodeInv", "产品码 INV", "STRING[49] 字内小端 CDAB"),
+        ("ProductCodeDim", "产品码 DIM", "STRING[49] 字内小端 CDAB"),
+        ("ProductCodeMark", "产品码 Mark", "STRING[49] 字内小端 CDAB")
+    };
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<ProtocolRow> Protocols { get; } = new();
     public ObservableCollection<WatchRow> Watch { get; } = new();
+    public ObservableCollection<TemplateRow> Templates { get; } = new();
+    public ObservableCollection<PointEditRow> PointRows { get; } = new();
     public ObservableCollection<string> Logs { get; } = new();
     public ObservableCollection<string> Scenarios { get; } = new(Enum.GetNames<ScenarioKind>());
     public ObservableCollection<string> Faults { get; } = new(Enum.GetNames<FaultKind>());
@@ -42,6 +107,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ICommand PushCodeCommand { get; }
     public ICommand ClearLogCommand { get; }
     public ICommand ResetCommand { get; }
+    public ICommand SaveConfigCommand { get; }
+    public ICommand ApplyTemplatesCommand { get; }
+    public ICommand WriteWordCommand { get; }
+    public ICommand ReadWordCommand { get; }
+    public ICommand AddPointCommand { get; }
+    public ICommand RemovePointCommand { get; }
 
     public MainViewModel()
     {
@@ -49,7 +120,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _session.Log += OnLog;
 
         foreach (var row in _session.Rows) Protocols.Add(row);
-        BuildWatch();
+        BuildTemplates();
+        BuildPointRows();
+        RebuildWatch();
 
         StartCommand = new RelayCommand(_ => Start());
         StopCommand = new RelayCommand(_ => Stop());
@@ -60,17 +133,40 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         PushCodeCommand = new RelayCommand(_ => _session.PushProductCodes());
         ClearLogCommand = new RelayCommand(_ => Logs.Clear());
         ResetCommand = new RelayCommand(_ => ResetMemory());
+        SaveConfigCommand = new RelayCommand(_ => SaveConfig());
+        ApplyTemplatesCommand = new RelayCommand(_ => ApplyTemplates());
+        WriteWordCommand = new RelayCommand(_ => WriteWord());
+        ReadWordCommand = new RelayCommand(_ => ReadWord());
+        AddPointCommand = new RelayCommand(_ => AddPoint());
+        RemovePointCommand = new RelayCommand(p => { if (p is PointEditRow row && row.IsCustom) { PointRows.Remove(row); RebuildWatch(); } });
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _timer.Tick += (_, _) => Refresh();
         _timer.Start();
-        AddLog("就绪：勾选协议后点「启动」。上位机把 PLC IP 改为 127.0.0.1 即可接入。");
+        AddLog($"配置文件：{SimulatorSession.ResolveConfigPath()}");
+        AddLog("就绪：协议端口、地址模板、点位偏移均可编辑，改完点「保存配置」写回文件。");
         Refresh();
     }
 
     public string StatusText { get => _statusText; private set => Set(ref _statusText, value); }
     public string FooterText { get => _footerText; private set => Set(ref _footerText, value); }
     public bool IsRunning { get => _isRunning; private set => Set(ref _isRunning, value); }
+    public string ConfigPathText => SimulatorSession.ResolveConfigPath();
+    public SimConfig Config => _session.Config;
+
+    /// <summary>保存到指定路径（供无窗口自检验证配置往返，不污染工程配置）。</summary>
+    public SimResult SaveConfigTo(string path)
+    {
+        SyncConfigFromUi();
+        return _session.SaveConfig(path);
+    }
+
+    public string ManualOffsetText { get => _manualOffsetText; set => Set(ref _manualOffsetText, value); }
+    public string ManualValueText { get => _manualValueText; set => Set(ref _manualValueText, value); }
+    public string ManualReadText { get => _manualReadText; set => Set(ref _manualReadText, value); }
+    public string NewPointName { get => _newPointName; set => Set(ref _newPointName, value); }
+    public string NewPointOffset { get => _newPointOffset; set => Set(ref _newPointOffset, value); }
+    public string NewPointNote { get => _newPointNote; set => Set(ref _newPointNote, value); }
 
     public string SelectedScenario
     {
@@ -92,8 +188,134 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    private void BuildTemplates()
+    {
+        foreach (var def in AdapterFactory.All)
+        {
+            _session.Config.AddressTemplates.TryGetValue(def.Key, out var saved);
+            Templates.Add(new TemplateRow
+            {
+                Key = def.Key,
+                Name = def.Name,
+                Template = saved?.Template ?? def.AddressTemplate,
+                Scale = saved?.Scale ?? def.AddressScale
+            });
+        }
+    }
+
+    private void BuildPointRows()
+    {
+        var type = typeof(BehaviorPoints);
+        foreach (var (property, name, note) in BuiltinPoints)
+        {
+            var value = (int)(type.GetProperty(property)?.GetValue(_session.Config.Behavior.Points) ?? 0);
+            var row = new PointEditRow { PropertyName = property, Name = name, Offset = value, Note = note };
+            HookPoint(row);
+            PointRows.Add(row);
+        }
+        foreach (var custom in _session.Config.CustomPoints)
+        {
+            var row = new PointEditRow { IsCustom = true, Name = custom.Name, Offset = custom.Offset, Note = custom.Note };
+            HookPoint(row);
+            PointRows.Add(row);
+        }
+    }
+
+    private void HookPoint(PointEditRow row)
+    {
+        row.RemoveCommand = new RelayCommand(p =>
+        {
+            if (p is PointEditRow target && target.IsCustom) { PointRows.Remove(target); RebuildWatch(); }
+        });
+        row.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(PointEditRow.Offset) or nameof(PointEditRow.Name)) RebuildWatch();
+        };
+    }
+
+    private void RebuildWatch()
+    {
+        Watch.Clear();
+        foreach (var p in PointRows)
+            Watch.Add(new WatchRow { Name = p.Name, Offset = p.Offset, Note = p.IsCustom ? "自定义 · " + p.Note : p.Note });
+    }
+
+    private void SyncConfigFromUi()
+    {
+        var pointsType = typeof(BehaviorPoints);
+        foreach (var row in PointRows.Where(r => !r.IsCustom))
+        {
+            var property = pointsType.GetProperty(row.PropertyName);
+            if (property?.CanWrite == true) property.SetValue(_session.Config.Behavior.Points, row.Offset);
+        }
+        _session.Config.CustomPoints = PointRows.Where(r => r.IsCustom)
+            .Select(r => new CustomPointConfig { Name = r.Name, Offset = r.Offset, Note = r.Note }).ToList();
+
+        _session.Config.AddressTemplates.Clear();
+        foreach (var t in Templates)
+            _session.Config.AddressTemplates[t.Key] = new AddressTemplateConfig { Template = t.Template, Scale = t.Scale };
+    }
+
+    private void ApplyTemplates()
+    {
+        SyncConfigFromUi();
+        var count = _session.ApplyTemplates();
+        AddLog($"地址模板 / 点位已即时生效（运行中 {count} 个协议）；点「保存配置」写入文件");
+        RebuildWatch();
+    }
+
+    private void SaveConfig()
+    {
+        SyncConfigFromUi();
+        var result = _session.SaveConfig();
+        AddLog(result.Ok ? $"配置已保存：{result.Message}" : result.Message);
+        RebuildWatch();
+    }
+
+    private void WriteWord()
+    {
+        if (!TryParseOffset(ManualOffsetText, out var offset)) { AddLog("地址格式无法解析，示例：D3010 或 3010"); return; }
+        if (!ushort.TryParse(ManualValueText, out var value)) { AddLog("值必须是 0-65535 的整数"); return; }
+        _session.SetWord(offset, value);
+        AddLog($"手动写入 D{offset} <- {value}");
+        ReadWord();
+    }
+
+    private void ReadWord()
+    {
+        if (!TryParseOffset(ManualOffsetText, out var offset)) { ManualReadText = "地址无效"; return; }
+        var value = _session.GetWord(offset);
+        ManualReadText = $"D{offset} = {value} (0x{value:X4})";
+    }
+
+    private static bool TryParseOffset(string text, out int offset)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith('D') || trimmed.StartsWith('d')) trimmed = trimmed[1..];
+        return int.TryParse(trimmed, out offset) && offset >= 0;
+    }
+
+    private void AddPoint()
+    {
+        if (!TryParseOffset(NewPointOffset, out var offset)) { AddLog("新点位地址无效"); return; }
+        var row = new PointEditRow
+        {
+            IsCustom = true,
+            Name = string.IsNullOrWhiteSpace(NewPointName) ? $"自定义 D{offset}" : NewPointName.Trim(),
+            Offset = offset,
+            Note = NewPointNote.Trim()
+        };
+        HookPoint(row);
+        PointRows.Add(row);
+        RebuildWatch();
+        AddLog($"新增自定义点位 {row.Name} @ D{offset}");
+        NewPointName = "";
+        NewPointNote = "";
+    }
+
     private void Start()
     {
+        SyncConfigFromUi();
         var result = _session.Start();
         AddLog(result.Ok ? result.Message : $"启动失败：{result.Message}");
         Refresh();
@@ -120,26 +342,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         for (var i = 0; i < _session.Memory.WordCount; i++) _session.Memory.Set(i, 0);
         AddLog("统一字镜像已复位（全部清零）");
-    }
-
-    private void BuildWatch()
-    {
-        var p = _session.Config.Behavior.Points;
-        Add("上位机心跳", p.HeartbeatFromPc, "上位机→PLC，500ms");
-        Add("PLC 心跳(耐压)", p.HeartbeatFromPlc, "PLC→上位机，500ms");
-        Add("PLC 心跳(尺寸)", p.HeartbeatFromPlcDim, "PLC→上位机，500ms");
-        Add("耐压触发", p.TriggerInv, "上位机→PLC，上升沿");
-        Add("尺寸触发", p.TriggerDim, "上位机→PLC，上升沿");
-        Add("耐压结果", p.ResultInv, "1=OK 2=NG 3=异常");
-        Add("尺寸结果", p.ResultDim, "1=OK 2=NG 3=异常");
-        Add("保压(耐压)", p.HoldInv, "PLC 侧");
-        Add("保压(尺寸)", p.HoldDim, "PLC 侧");
-        Add("产品码 INV", p.ProductCodeInv, "STRING[49] 字内小端 CDAB");
-        Add("产品码 DIM", p.ProductCodeDim, "STRING[49] 字内小端 CDAB");
-        Add("产品码 Mark", p.ProductCodeMark, "STRING[49] 字内小端 CDAB");
-
-        void Add(string name, int offset, string note) =>
-            Watch.Add(new WatchRow { Name = name, Offset = offset, Note = note });
     }
 
     private void Refresh()

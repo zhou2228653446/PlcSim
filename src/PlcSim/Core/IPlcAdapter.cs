@@ -18,6 +18,10 @@ public interface IPlcAdapter : IDisposable
     ReadLengthUnit LengthUnit { get; }
     string AddressExample { get; }
 
+    /// <summary>可编辑的原生地址模板，{0} = 逻辑字偏移 × AddressScale。</summary>
+    string AddressTemplate { get; set; }
+    int AddressScale { get; set; }
+
     /// <summary>把统一逻辑字偏移翻译成本协议的原生地址。</summary>
     string NativeWordAddress(int wordOffset);
 
@@ -55,7 +59,10 @@ public abstract class AdapterBase : IPlcAdapter
     public abstract WordByteOrder Order { get; }
     public virtual ReadLengthUnit LengthUnit => ReadLengthUnit.Word;
     public abstract string AddressExample { get; }
-    public abstract string NativeWordAddress(int wordOffset);
+    public string AddressTemplate { get; set; } = "D{0}";
+    public int AddressScale { get; set; } = 1;
+    public virtual string NativeWordAddress(int wordOffset) =>
+        string.Format(AddressTemplate, wordOffset * AddressScale);
     public abstract SimResult<byte[]> ReadRaw(string address, ushort length);
     public abstract SimResult WriteRaw(string address, byte[] data);
 

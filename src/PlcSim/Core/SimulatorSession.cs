@@ -84,9 +84,21 @@ public sealed class SimulatorSession : IDisposable
         }
     }
 
+    /// <summary>从输出目录向上找源码里的 config/simconfig.json，保证 UI 里保存能写回工程配置。</summary>
+    public static string ResolveConfigPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "config", "simconfig.json");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(AppContext.BaseDirectory, "simconfig.json");
+    }
+
     public static SimConfig LoadConfig(string? path = null)
     {
-        path ??= Path.Combine(AppContext.BaseDirectory, "simconfig.json");
+        path ??= ResolveConfigPath();
         if (!File.Exists(path))
         {
             var fallback = new SimConfig();
@@ -109,7 +121,15 @@ public sealed class SimulatorSession : IDisposable
             IPlcAdapter? adapter = null;
             try
             {
-                adapter = AdapterFactory.Create(row.Key, new AdapterOptions { Enabled = true, Port = row.Port, WordCount = 6000 });
+                Config.AddressTemplates.TryGetValue(row.Key, out var template);
+                adapter = AdapterFactory.Create(row.Key, new AdapterOptions
+                {
+                    Enabled = true,
+                    Port = row.Port,
+                    WordCount = 6000,
+                    AddressTemplate = template?.Template,
+                    AddressScale = template?.Scale
+                });
                 adapter.Log += Emit;
                 var result = adapter.Start();
                 row.Running = result.Ok;
@@ -159,6 +179,42 @@ public sealed class SimulatorSession : IDisposable
             row.Running = adapter?.IsStarted ?? false;
             row.Status = row.Running ? "运行中" : "已停止";
         }
+    }
+
+    /// <summary>把配置里的地址模板立即应用到运行中的适配器，无需重启服务。</summary>
+    public int ApplyTemplates()
+    {
+        var count = 0;
+        foreach (var adapter in _adapters)
+        {
+            if (!Config.AddressTemplates.TryGetValue(adapter.Key, out var tpl)) continue;
+            if (string.IsNullOrWhiteSpace(tpl.Template) || tpl.Scale <= 0) continue;
+            adapter.AddressTemplate = tpl.Template;
+            adapter.AddressScale = tpl.Scale;
+            count++;
+            Emit($"地址模板更新 {adapter.Key} -> {tpl.Template} (×{tpl.Scale})");
+        }
+        return count;
+    }
+
+    /// <summary>把协议勾选/端口、点位偏移、地址模板、自定义点位持久化回 config/simconfig.json。</summary>
+    public SimResult SaveConfig(string? path = null)
+    {
+        try
+        {
+            path ??= ResolveConfigPath();
+            foreach (var row in _rows)
+                Config.Protocols[row.Key] = new AdapterOptions { Enabled = row.Enabled, Port = row.Port, WordCount = 6000 };
+            var json = JsonSerializer.Serialize(Config, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+            File.WriteAllText(path, json);
+            Emit($"配置已保存：{path}");
+            return SimResult.Success(path);
+        }
+        catch (Exception ex) { return SimResult.Fail($"保存配置失败：{ex.Message}"); }
     }
 
     public void SetScenario(ScenarioKind kind) => _behavior?.SetScenario(kind);

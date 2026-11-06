@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using PlcSim.Adapters;
 using PlcSim.Core;
 
 namespace PlcSim.UI;
@@ -36,15 +37,46 @@ internal static class Program
             var vm = window.DataContext as MainViewModel
                      ?? throw new InvalidOperationException("DataContext 未绑定 MainViewModel");
 
-            Console.WriteLine($"XAML 加载 OK：协议行 {vm.Protocols.Count}，监视点位 {vm.Watch.Count}，场景 {vm.Scenarios.Count}，故障 {vm.Faults.Count}");
+            Console.WriteLine($"XAML 加载 OK：协议行 {vm.Protocols.Count}，监视点位 {vm.Watch.Count}，地址模板 {vm.Templates.Count}，点位行 {vm.PointRows.Count}");
             vm.SelectDefaultCommand.Execute(null);
             var enabled = vm.Protocols.Count(r => r.Enabled);
             vm.TriggerCommand.Execute(null);
             vm.ClearLogCommand.Execute(null);
-            Console.WriteLine($"命令链路 OK：默认勾选 {enabled} 项，手动触发 / 清空日志可执行");
+
+            // 地址模板可编辑：改 S7 模板，验证适配器地址翻译跟着变
+            var s7 = vm.Templates.First(t => t.Key == "siemens-s7");
+            s7.Template = "DB2.DBW{0}";
+            vm.ApplyTemplatesCommand.Execute(null);
+            using (var probe = AdapterFactory.Create("siemens-s7",
+                       new AdapterOptions { Port = 31999, AddressTemplate = s7.Template, AddressScale = s7.Scale }))
+            {
+                var native = probe.NativeWordAddress(100);
+                Console.WriteLine($"模板编辑 OK：D100 -> {native}");
+                if (native != "DB2.DBW200") return 1;
+            }
+
+            // 点位偏移可编辑：改触发点，验证配置对象已更新
+            var trigger = vm.PointRows.First(p => p.PropertyName == "TriggerInv");
+            trigger.Offset = 3500;
+            vm.ApplyTemplatesCommand.Execute(null);
+            var editedOffset = vm.Config.Behavior.Points.TriggerInv;
+            Console.WriteLine($"点位编辑 OK：TriggerInv -> D{editedOffset}");
+
+            // 配置持久化往返：写临时文件再读回，不触碰工程配置
+            var tempPath = Path.Combine(Path.GetTempPath(), "plcsim_addrtest.json");
+            var saved = vm.SaveConfigTo(tempPath);
+            var reloaded = SimulatorSession.LoadConfig(tempPath);
+            var templateOk = reloaded.AddressTemplates.TryGetValue("siemens-s7", out var tpl)
+                             && tpl.Template == "DB2.DBW{0}" && tpl.Scale == 2;
+            var pointOk = reloaded.Behavior.Points.TriggerInv == 3500;
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk}");
+
             vm.Dispose();
             window.Close();
-            return enabled == 4 ? 0 : 1;
+            var passed = enabled == 4 && editedOffset == 3500 && saved.Ok && templateOk && pointOk;
+            Console.WriteLine(passed ? "命令链路 + 地址编辑链路 OK" : "地址编辑链路校验失败");
+            return passed ? 0 : 1;
         }
         catch (Exception ex)
         {

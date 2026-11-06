@@ -9,6 +9,11 @@
     "allen-bradley-pccc": { "Enabled": false, "Port": 44818, "WordCount": 6000 },
     "beckhoff-ads":       { "Enabled": false, "Port": 48898, "WordCount": 6000 }
   },
+  "AddressTemplates": {
+    "omron-fins-tcp": { "Template": "D{0}", "Scale": 1 },
+    "siemens-s7": { "Template": "DB1.DBW{0}", "Scale": 2 }
+  },
+  "CustomPoints": [],
   "Behavior": {
     "HeartbeatMs": 500,
     "TriggerDelayMs": 1000,

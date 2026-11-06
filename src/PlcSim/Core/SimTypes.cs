@@ -43,6 +43,25 @@ public sealed class AdapterOptions
     public bool Enabled { get; set; } = true;
     public int Port { get; set; }
     public int WordCount { get; set; } = 6000;
+
+    /// <summary>可编辑的原生地址模板，占位符 {0} = 逻辑字偏移 × Scale。</summary>
+    public string? AddressTemplate { get; set; }
+    public int? AddressScale { get; set; }
+}
+
+/// <summary>协议原生地址模板配置，例如 D{0} / DB1.DBW{0}(Scale=2) / A9:{0} / {0}。</summary>
+public sealed class AddressTemplateConfig
+{
+    public string Template { get; set; } = "D{0}";
+    public int Scale { get; set; } = 1;
+}
+
+/// <summary>用户自定义的监视点位（不参与行为引擎，只读展示）。</summary>
+public sealed class CustomPointConfig
+{
+    public string Name { get; set; } = "";
+    public int Offset { get; set; }
+    public string Note { get; set; } = "";
 }
 
 public sealed class BehaviorPoints
@@ -75,6 +94,8 @@ public sealed class SimConfig
     /// <summary>唯一的上位机写入来源，避免多协议并行时互相覆盖；输出仍广播到全部协议。</summary>
     public string Primary { get; set; } = "omron-fins-tcp";
     public Dictionary<string, AdapterOptions> Protocols { get; set; } = new();
+    public Dictionary<string, AddressTemplateConfig> AddressTemplates { get; set; } = new();
+    public List<CustomPointConfig> CustomPoints { get; set; } = new();
     public BehaviorOptions Behavior { get; set; } = new();
 }
 

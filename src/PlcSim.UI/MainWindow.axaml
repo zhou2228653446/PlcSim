@@ -48,7 +48,7 @@
                 </Grid>
             </Border>
 
-            <Grid Grid.Column="1" RowDefinitions="Auto,*,*" Margin="10,0,0,0">
+            <Grid Grid.Column="1" RowDefinitions="Auto,2*,*" Margin="10,0,0,0">
 
                 <Border Grid.Row="0" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
                     <StackPanel>
@@ -66,31 +66,116 @@
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Row="1" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
-                    <Grid RowDefinitions="Auto,Auto,*">
-                        <TextBlock Grid.Row="0" Text="变量监视（每 300ms 刷新，逻辑 D 区）" FontSize="13" FontWeight="SemiBold"/>
-                        <Grid Grid.Row="1" ColumnDefinitions="150,86,150,*" Margin="0,8,0,3">
-                            <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
-                            <TextBlock Grid.Column="1" Text="地址" FontSize="11" Foreground="#888888"/>
-                            <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
-                            <TextBlock Grid.Column="3" Text="说明" FontSize="11" Foreground="#888888"/>
+                <TabControl Grid.Row="1" Margin="0,0,0,8" Padding="0">
+
+                    <TabItem Header="变量监视">
+                        <Grid RowDefinitions="Auto,Auto,*" Margin="8">
+                            <TextBlock Grid.Row="0" Text="实时点位（每 300ms 刷新，逻辑 D 区）" FontSize="13" FontWeight="SemiBold"/>
+                            <Grid Grid.Row="1" ColumnDefinitions="150,86,150,*" Margin="0,8,0,3">
+                                <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
+                                <TextBlock Grid.Column="1" Text="地址" FontSize="11" Foreground="#888888"/>
+                                <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
+                                <TextBlock Grid.Column="3" Text="说明" FontSize="11" Foreground="#888888"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2">
+                                <ItemsControl ItemsSource="{Binding Watch}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnDefinitions="150,86,150,*" Margin="0,1">
+                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding OffsetText}" FontSize="11" Foreground="#777777"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding Note}" FontSize="11" Foreground="#888888"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
                         </Grid>
-                        <ScrollViewer Grid.Row="2">
-                            <ItemsControl ItemsSource="{Binding Watch}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid ColumnDefinitions="150,86,150,*" Margin="0,1">
-                                            <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding OffsetText}" FontSize="11" Foreground="#777777"/>
-                                            <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"/>
-                                            <TextBlock Grid.Column="3" Text="{Binding Note}" FontSize="11" Foreground="#888888"/>
+                    </TabItem>
+
+                    <TabItem Header="地址配置（可编辑）">
+                        <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="8">
+
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                                <TextBlock Text="模板 {0} = 逻辑字偏移 × 倍率；点位与模板均可编辑" FontSize="11" Foreground="#777777" VerticalAlignment="Center"/>
+                                <Button Content="立即应用" Command="{Binding ApplyTemplatesCommand}" Padding="10,3" Margin="10,0,6,0" FontSize="11"/>
+                                <Button Content="保存配置" Command="{Binding SaveConfigCommand}" Padding="10,3" FontSize="11"/>
+                                <TextBlock Text="{Binding ConfigPathText}" FontSize="10" Foreground="#999999" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+
+                            <Grid Grid.Row="1" ColumnDefinitions="*,*">
+                                <Border Grid.Column="0" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <TextBlock Grid.Row="0" Text="协议原生地址模板（38 个）" FontSize="12" FontWeight="SemiBold"/>
+                                        <Grid Grid.Row="1" ColumnDefinitions="132,*,54" Margin="0,5,0,2">
+                                            <TextBlock Grid.Column="0" Text="协议 key" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="1" Text="模板" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="2" Text="倍率" FontSize="10" Foreground="#888888"/>
                                         </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
+                                        <ScrollViewer Grid.Row="2">
+                                            <ItemsControl ItemsSource="{Binding Templates}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid ColumnDefinitions="132,*,54" Margin="0,1">
+                                                            <TextBlock Grid.Column="0" Text="{Binding Key}" FontSize="10" VerticalAlignment="Center"/>
+                                                            <TextBox Grid.Column="1" Text="{Binding Template}" FontSize="10" Padding="2" Margin="2,0"/>
+                                                            <TextBox Grid.Column="2" Text="{Binding Scale}" FontSize="10" Padding="2" Margin="2,0"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+
+                                <Border Grid.Column="1" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6" Margin="8,0,0,0">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <TextBlock Grid.Row="0" Text="点位偏移（内置 12 + 自定义）" FontSize="12" FontWeight="SemiBold"/>
+                                        <Grid Grid.Row="1" ColumnDefinitions="132,64,*,28" Margin="0,5,0,2">
+                                            <TextBlock Grid.Column="0" Text="名称" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="1" Text="偏移" FontSize="10" Foreground="#888888"/>
+                                            <TextBlock Grid.Column="2" Text="说明" FontSize="10" Foreground="#888888"/>
+                                        </Grid>
+                                        <ScrollViewer Grid.Row="2">
+                                            <ItemsControl ItemsSource="{Binding PointRows}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid ColumnDefinitions="132,64,*,28" Margin="0,1">
+                                                            <TextBox Grid.Column="0" Text="{Binding Name}" FontSize="10" Padding="2" Margin="2,0"/>
+                                                            <TextBox Grid.Column="1" Text="{Binding Offset}" FontSize="10" Padding="2" Margin="2,0"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="10" Foreground="#888888" VerticalAlignment="Center"/>
+                                                            <Button Grid.Column="3" Content="×" FontSize="10" Padding="2,0"
+                                                                    IsVisible="{Binding IsCustom}"
+                                                                    Command="{Binding RemoveCommand}" CommandParameter="{Binding}"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,6,0,0">
+                                <TextBlock Text="新增点位" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                                <TextBox Text="{Binding NewPointName}" Width="120" Watermark="名称" FontSize="10" Margin="0,0,6,0"/>
+                                <TextBox Text="{Binding NewPointOffset}" Width="82" Watermark="D3100" FontSize="10" Margin="0,0,6,0"/>
+                                <TextBox Text="{Binding NewPointNote}" Width="140" Watermark="备注" FontSize="10" Margin="0,0,6,0"/>
+                                <Button Content="添加" Command="{Binding AddPointCommand}" Padding="10,3" FontSize="11"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
+                                <TextBlock Text="手动读写" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                                <TextBox Text="{Binding ManualOffsetText}" Width="100" FontSize="10" Margin="0,0,6,0"/>
+                                <TextBox Text="{Binding ManualValueText}" Width="80" FontSize="10" Margin="0,0,6,0"/>
+                                <Button Content="写入" Command="{Binding WriteWordCommand}" Padding="10,3" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="读取" Command="{Binding ReadWordCommand}" Padding="10,3" FontSize="11" Margin="0,0,6,0"/>
+                                <TextBlock Text="{Binding ManualReadText}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11"/>
+                            </StackPanel>
+                        </Grid>
+                    </TabItem>
+                </TabControl>
 
                 <Border Grid.Row="2" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10">
                     <Grid RowDefinitions="Auto,*">

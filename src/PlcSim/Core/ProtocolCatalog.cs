@@ -23,6 +23,28 @@ public sealed class ProtocolDefinition
 
     public bool HasClient => ClientType is not null;
 
+    /// <summary>可编辑的原生地址模板，占位符 {0} = 逻辑字偏移 × AddressScale。</summary>
+    public string AddressTemplate { get; set; } = "D{0}";
+    public int AddressScale { get; set; } = 1;
+
+    public string FormatAddress(int wordOffset) => string.Format(AddressTemplate, wordOffset * AddressScale);
+
+    /// <summary>从默认地址生成函数反推模板：D100→D{0}、DB1.DBW200→DB1.DBW{0}(×2)、100→{0}。</summary>
+    public void DeriveFromNative()
+    {
+        try
+        {
+            var sample = NativeAddress(100);
+            var match = System.Text.RegularExpressions.Regex.Match(sample, @"\d+$");
+            if (!match.Success) return;
+            var numeric = int.Parse(match.Value);
+            if (numeric == 0 || numeric % 100 != 0) return;
+            AddressScale = numeric / 100;
+            AddressTemplate = sample[..match.Index] + "{0}";
+        }
+        catch { /* 保留默认模板 */ }
+    }
+
     /// <summary>按协议构造 loopback 客户端；构造不成功返回 null。</summary>
     public object? CreateClient(int port)
     {

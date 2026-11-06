@@ -18,6 +18,8 @@ public sealed class GenericAdapter : AdapterBase
         : base((DeviceServer)Activator.CreateInstance(definition.ServerType)!, options)
     {
         _definition = definition;
+        AddressTemplate = definition.AddressTemplate;
+        AddressScale = definition.AddressScale;
         _read = FindMethod(definition.ServerType, "Read", typeof(string), typeof(ushort));
         _write = FindMethod(definition.ServerType, "Write", typeof(string), typeof(byte[]));
     }
@@ -35,7 +37,6 @@ public sealed class GenericAdapter : AdapterBase
     public override WordByteOrder Order => _definition.Order;
     public override ReadLengthUnit LengthUnit => _definition.LengthUnit;
     public override string AddressExample => _definition.AddressExample;
-    public override string NativeWordAddress(int wordOffset) => _definition.NativeAddress(wordOffset);
 
     public override SimResult<byte[]> ReadRaw(string address, ushort length)
     {
