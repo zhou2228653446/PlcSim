@@ -60,6 +60,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SimulatorSession _session;
     private readonly DispatcherTimer _timer;
+    public ScriptViewModel Script { get; }
     private string _statusText = "未启动";
     private string _footerText = "";
     private string _selectedScenario = "OK";
@@ -118,6 +119,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _session = new SimulatorSession(SimulatorSession.LoadConfig());
         _session.Log += OnLog;
+        Script = new ScriptViewModel(_session);
+        Script.Log += AddLog;
 
         foreach (var row in _session.Rows) Protocols.Add(row);
         BuildTemplates();
@@ -357,6 +360,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var heartbeat = _session.GetWord(_session.Config.Behavior.Points.HeartbeatFromPlc);
         var enabled = Protocols.Count(r => r.Enabled);
         FooterText = $"HSL 12.9.1 · 协议 {Protocols.Count} 个 / 已勾选 {enabled} / 运行中 {_session.Adapters.Count} · 心跳 {heartbeat} · 场景 {SelectedScenario} · 故障 {SelectedFault} · 主协议 {_session.Config.Primary}";
+        Script.RefreshStatus();
     }
 
     private void OnLog(string message) => Dispatcher.UIThread.Post(() => AddLog(message));
@@ -378,6 +382,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _timer.Stop();
+        Script.Dispose();
         _session.Log -= OnLog;
         _session.Dispose();
     }

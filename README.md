@@ -63,6 +63,7 @@ dotnet run --project src/PlcSim                    # 控制台常驻 + 交互命
 dotnet run --project src/PlcSim.UI                 # Avalonia 桌面 UI
 dotnet run --project src/PlcSim.UI -- --headless  # 不弹窗：Headless 加载 XAML、验证绑定与命令
 dotnet run --project src/PlcSim.UI -- --vmcheck   # 不弹窗：验证 UI 编排层与业务链路
+dotnet run --project src/PlcSim.UI -- --scripttest # 不弹窗：跑脚本并用真实 HSL 客户端验证读写
 ```
 
 自检通过后，把上位机配置里的 PLC IP 改为 `127.0.0.1`（端口保持不变）即可接入。若上位机配置不可改，用 `netsh` 给本机网卡加 `192.168.250.210/24` 别名 —— **不要接到现场网**，会与真 PLC 撞 IP。
@@ -80,6 +81,7 @@ dotnet run --project src/PlcSim.UI -- --vmcheck   # 不弹窗：验证 UI 编排
 | 右上 | 场景 `OK/NG/Abnormal/Timeout/StickyNG`、故障 `HeartbeatStop/FreezeOutput/StickyTrigger`、手动触发、推送产品码、复位镜像、清空日志 |
 | 右中 Tab1 | 实时点位监视（每 300ms 刷新），点位来自可编辑点位表 |
 | 右中 Tab2 | **地址配置**：38 个协议地址模板、12 个内置点位偏移、自定义点位、任意地址手动读写、保存配置 |
+| 右中 Tab3 | **行为脚本**：多行编辑、运行/停止、保存/重载/载入示例、运行状态与当前行 |
 | 右下 | 运行日志，最新在最上，最多 400 行 |
 | 底部 | 协议总数 / 勾选数 / 运行中数 / 心跳 / 场景 / 故障 / 主协议 |
 
@@ -127,6 +129,41 @@ dotnet run --project src/PlcSim.UI -- --vmcheck   # 不弹窗：验证 UI 编排
 配置往返 OK：保存=True 模板=True 点位=True
 ```
 
+## 可编辑行为脚本
+
+`config/plcsim.script` 是纯文本脚本，UI「**脚本**」Tab 可直接编辑，支持运行 / 停止 / 重新载入 / 保存 / 载入内置示例。脚本运行时**内置行为引擎自动暂停**（`BehaviorEngine.Paused`），避免两边抢写同一地址，结束后自动恢复。
+
+零外部依赖的自研 DSL：
+
+| 指令 | 作用 |
+|---|---|
+| `WRITE D3010 1` | 写统一字镜像，**立刻推到全部运行中协议的数据池**，上位机可读到 |
+| `READ D3001 $r` | 优先从主协议数据池回读（上位机刚写入的值）并同步回镜像 |
+| `SET $x = 2 + 3 * 4` | 变量运算，表达式支持 `+ - * / % ()`，可引用变量与地址 |
+| `SLEEP 500` / `WAIT 500` | 延时（可取消） |
+| `WAIT_UNTIL D3010 != 0 2000` | 等待上位机写值，带超时 |
+| `LABEL loop` / `GOTO loop` / `IF $n < 10 GOTO loop` | 标签、跳转、条件分支（支持 `> < >= <= == !=`） |
+| `LOG 结果=$r` | 日志，支持 `$变量` 插值 |
+| `TRIGGER 1` | 模拟上位机写触发（工位号 1-8） |
+| `SCENARIO NG` / `FAULT HeartbeatStop` | 切场景 / 注入故障 |
+| `RESET` / `PUSH` / `DUMP D3000 16` | 复位镜像 / 推送产品码 / 打印一段字 |
+| `END` | 结束 |
+
+语法：地址写 `D3010` 或 `3010`；变量 `$x`；注释 `#`；**10 万步保护**防死循环。脚本在独立 Task 里跑，停止按钮可随时取消。
+
+示例（`config/plcsim.script` 已内置完整流程）：触发 → 等待触发 → 延时 1s → 写结果码/保压/产品码 → 循环自增 PLC 心跳 10 次。
+
+无窗口端到端验证 `--scripttest`：
+
+```
+脚本 WRITE D3500 <- 4660 (0x1234) -> 全部协议数据池
+上位机客户端读 D3500 = 0x1234，D3501 = 14（期望 4660 / 14）
+脚本变量 v = 4660，错误 =
+脚本端到端自检通过（未打开窗口）
+```
+
+即脚本的写入不是只改内存，而是经 `ScriptWriteWord` 推到 HSL 虚拟服务端数据池，**真实上位机客户端能读回**。
+
 ## 交互命令（控制台）
 
 | 命令 | 作用 |
@@ -165,14 +202,17 @@ src/PlcSim/
   Core/ProtocolCatalog.cs    运行时自动发现 HSL 全部虚拟服务端 + 客户端/地址规则
   Core/GenericAdapter.cs     通用反射适配器（任意 Server 的数据池读写）
   Core/SimulatorSession.cs   控制台/UI 共用编排层 + 可绑定数据模型
+  Core/ScriptEngine.cs       可编辑行为脚本解释器（零外部依赖 DSL）
   Adapters/Adapters.cs       4 个强类型协议适配器 + 工厂/注册表
 src/PlcSim.UI/
   PlcSim.UI.csproj           Avalonia 11.3.8 + Headless，net10.0
   App.axaml(.cs)             浅色 Fluent 主题
   MainWindow.axaml(.cs)      主窗口布局
-  MainViewModel.cs           协议勾选 / 场景 / 变量监视 / 日志
-  Program.cs                 桌面入口 + --vmcheck / --headless 无窗口自检
-config/simconfig.json        端口与点位配置
+  MainViewModel.cs           协议勾选 / 场景 / 地址编辑 / 变量监视 / 日志
+  ScriptViewModel.cs         脚本编辑、运行/停止、保存与示例
+  Program.cs                 桌面入口 + --vmcheck / --headless / --scripttest
+config/simconfig.json        端口、点位、地址模板配置
+config/plcsim.script         可编辑行为脚本
 ```
 
 ## 自检实测结论（HSL 12.9.1 / .NET 10，本机跑通）

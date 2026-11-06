@@ -55,6 +55,7 @@ public sealed class SimulatorSession : IDisposable
     private readonly List<ProtocolRow> _rows = new();
     private PlcMemory? _memory;
     private BehaviorEngine? _behavior;
+    private bool _behaviorPaused;
 
     public event Action<string>? Log;
 
@@ -150,6 +151,7 @@ public sealed class SimulatorSession : IDisposable
         if (_adapters.Count == 0) return SimResult.Fail("没有任何协议启动成功");
         _memory ??= new PlcMemory(65536);
         _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary);
+        _behavior.Paused = _behaviorPaused;
         _behavior.Log += Emit;
         var message = $"已启动 {_adapters.Count}/{selected.Count} 个协议，主协议 {Config.Primary}，场景 {_behavior.Scenario}";
         Emit(message);
@@ -215,6 +217,65 @@ public sealed class SimulatorSession : IDisposable
             return SimResult.Success(path);
         }
         catch (Exception ex) { return SimResult.Fail($"保存配置失败：{ex.Message}"); }
+    }
+
+    /// <summary>脚本运行时暂停内置行为引擎，避免两边抢写同一地址。</summary>
+    public void SetBehaviorPaused(bool paused)
+    {
+        _behaviorPaused = paused;
+        if (_behavior is not null) _behavior.Paused = paused;
+    }
+
+    /// <summary>脚本写：写统一镜像并立刻推到所有运行中协议的数据池，上位机可读到。</summary>
+    public void ScriptWriteWord(int offset, ushort value)
+    {
+        Memory.Set(offset, value);
+        foreach (var adapter in _adapters.Where(a => a.IsStarted))
+            adapter.WriteRaw(adapter.NativeWordAddress(offset), Memory.GetBytes(offset, 1, adapter.Order));
+    }
+
+    /// <summary>脚本读：优先从主协议数据池回读（上位机刚写入的值），并同步回镜像。</summary>
+    public ushort ScriptReadWord(int offset)
+    {
+        var primary = _adapters.FirstOrDefault(a => a.Key == Config.Primary) ?? _adapters.FirstOrDefault();
+        if (primary is null) return Memory.Get(offset);
+        var result = primary.ReadRaw(primary.NativeWordAddress(offset), primary.LengthForWords(1));
+        if (!result.Ok || result.Value is not { Length: >= 2 }) return Memory.Get(offset);
+        var bytes = result.Value;
+        var value = primary.Order == WordByteOrder.BigEndian
+            ? (ushort)((bytes[0] << 8) | bytes[1])
+            : (ushort)((bytes[1] << 8) | bytes[0]);
+        Memory.Set(offset, value);
+        return value;
+    }
+
+    public static string ResolveScriptPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "config", "plcsim.script");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(AppContext.BaseDirectory, "plcsim.script");
+    }
+
+    public string LoadScript()
+    {
+        var path = ResolveScriptPath();
+        return File.Exists(path) ? File.ReadAllText(path) : "";
+    }
+
+    public SimResult SaveScript(string text, string? path = null)
+    {
+        try
+        {
+            path ??= ResolveScriptPath();
+            File.WriteAllText(path, text);
+            Emit($"脚本已保存：{path}");
+            return SimResult.Success(path);
+        }
+        catch (Exception ex) { return SimResult.Fail($"保存脚本失败：{ex.Message}"); }
     }
 
     public void SetScenario(ScenarioKind kind) => _behavior?.SetScenario(kind);

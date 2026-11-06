@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <None Include="../../config/simconfig.json" Link="simconfig.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/plcsim.script" Link="plcsim.script" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

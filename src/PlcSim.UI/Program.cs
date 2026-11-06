@@ -11,16 +11,64 @@ internal static class Program
     public static int Main(string[] args)
     {
         // 无窗口自检：验证 UI 背后的编排层与业务链路，不启动 Avalonia 桌面生命周期。
-        if (args.Contains("--vmcheck") || args.Contains("--headless"))
+        if (args.Contains("--vmcheck") || args.Contains("--headless") || args.Contains("--scripttest"))
         {
             // WinExe 附加到控制台时默认用本地 ANSI 代码页，显式切 UTF-8 避免中文乱码。
             try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { /* 无控制台 */ }
-            return args.Contains("--headless") ? HeadlessCheck() : SelfCheck();
+            if (args.Contains("--headless")) return HeadlessCheck();
+            if (args.Contains("--scripttest")) return ScriptTest();
+            return SelfCheck();
         }
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .LogToTrace()
             .StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>无窗口：跑一段脚本，用真实 HSL 客户端验证脚本写入能被上位机读到。</summary>
+    private static int ScriptTest()
+    {
+        var config = SimulatorSession.LoadConfig();
+        var session = new SimulatorSession(config);
+        session.Log += Console.WriteLine;
+        var port = 32001;
+        foreach (var row in session.Rows) if (row.Enabled) row.Port = port++;
+        var start = session.Start();
+        var primary = session.Adapters.FirstOrDefault(a => a.Key == config.Primary) ?? session.Adapters.FirstOrDefault();
+        if (!start.Ok || primary is null) { Console.WriteLine("会话启动失败"); return 1; }
+
+        using var engine = new ScriptEngine(session);
+        engine.Log += Console.WriteLine;
+        const string script = """
+            RESET
+            WRITE D3500 4660
+            SET $x = 2 + 3 * 4
+            WRITE D3501 $x
+            READ D3500 $v
+            LOG 脚本读出 D3500 = $v
+            IF $v == 4660 GOTO ok
+            LOG 断言失败
+            END
+            LABEL ok
+            LOG 表达式与条件跳转通过
+            END
+            """;
+        engine.RunAsync(script).GetAwaiter().GetResult();
+
+        dynamic client = AdapterFactory.CreateLoopbackClient(primary.Protocol, primary.Port);
+        var connect = client.ConnectServer();
+        var read = client.ReadInt16(primary.NativeWordAddress(3500));
+        var readX = client.ReadInt16(primary.NativeWordAddress(3501));
+        client.ConnectClose();
+        var value = read.IsSuccess ? (ushort)read.Content : (ushort)0;
+        var exprValue = readX.IsSuccess ? (ushort)readX.Content : (ushort)0;
+        Console.WriteLine($"上位机客户端读 D3500 = 0x{value:X4}，D3501 = {exprValue}（期望 4660 / 14）");
+        Console.WriteLine($"脚本变量 v = {(engine.Variables.TryGetValue("v", out var v) ? v : -1)}，错误 = {engine.LastError}");
+        var passed = connect.IsSuccess && value == 4660 && exprValue == 14 && engine.LastError.Length == 0;
+        session.Stop();
+        session.Dispose();
+        Console.WriteLine(passed ? "脚本端到端自检通过（未打开窗口）" : "脚本端到端自检失败");
+        return passed ? 0 : 1;
     }
 
     /// <summary>不弹窗，用 Avalonia Headless 真正加载 XAML 并验证绑定与命令链路。</summary>

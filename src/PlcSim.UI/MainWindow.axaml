@@ -175,6 +175,25 @@
                             </StackPanel>
                         </Grid>
                     </TabItem>
+                    <TabItem Header="脚本（可编辑）">
+                        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                                <Button Content="运行" Command="{Binding Script.RunCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="停止" Command="{Binding Script.StopCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="重新载入" Command="{Binding Script.ReloadCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="保存脚本" Command="{Binding Script.SaveCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="载入示例" Command="{Binding Script.ExampleCommand}" Padding="10,3" Margin="0,0,10,0" FontSize="11"/>
+                                <TextBlock Text="{Binding Script.StatusText}" FontSize="11" Foreground="#1D7A46" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding Script.LineText}" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Grid.Row="1" Text="{Binding Script.PathText}" FontSize="10" Foreground="#999999" Margin="0,0,0,4"/>
+                            <TextBox Grid.Row="2" Text="{Binding Script.Text}" AcceptsReturn="True" AcceptsTab="True"
+                                     FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
+                                     VerticalContentAlignment="Top"/>
+                            <TextBlock Grid.Row="3" Margin="0,6,0,0" FontSize="10" Foreground="#777777" TextWrapping="Wrap"
+                                       Text="WRITE / READ / SET / SLEEP / WAIT_UNTIL / LABEL / GOTO / IF..GOTO / LOG / TRIGGER / SCENARIO / FAULT / RESET / PUSH / DUMP / END · 地址 D3010 · 变量 $x · 注释 # · 运行时内置行为引擎自动暂停"/>
+                        </Grid>
+                    </TabItem>
                 </TabControl>
 
                 <Border Grid.Row="2" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10">

@@ -26,6 +26,9 @@ public sealed class BehaviorEngine : IDisposable
 
     public event Action<string>? Log;
 
+    /// <summary>脚本运行时置 true，暂停内置心跳/触发/结果逻辑，避免两边抢写同一地址。</summary>
+    public bool Paused { get; set; }
+
     public ScenarioKind Scenario { get; private set; } = ScenarioKind.OK;
     public FaultKind Fault { get; private set; } = FaultKind.None;
 
@@ -62,16 +65,19 @@ public sealed class BehaviorEngine : IDisposable
         {
             try
             {
-                PullFromServers();
-                Step();
-
-                if (DateTime.UtcNow >= nextHeartbeat)
+                if (!Paused)
                 {
-                    TickHeartbeat();
-                    nextHeartbeat = DateTime.UtcNow.AddMilliseconds(_options.HeartbeatMs);
-                }
+                    PullFromServers();
+                    Step();
 
-                if (_fault != FaultKind.FreezeOutput) PushChangedPoints();
+                    if (DateTime.UtcNow >= nextHeartbeat)
+                    {
+                        TickHeartbeat();
+                        nextHeartbeat = DateTime.UtcNow.AddMilliseconds(_options.HeartbeatMs);
+                    }
+
+                    if (_fault != FaultKind.FreezeOutput) PushChangedPoints();
+                }
             }
             catch (Exception ex)
             {
