@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "plcsim": {
+      "command": "F:\\PLC DEMO\\src\\PlcSim.Mcp\\bin\\Debug\\net10.0\\PlcSim.Mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  }
+}

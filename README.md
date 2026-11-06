@@ -43,7 +43,8 @@
 | 项目 | 类型 | 用途 |
 |---|---|---|
 | `PlcSim.UI` | Avalonia 桌面（WinExe） | **主界面**，建议设为启动项目 |
-| `PlcSim` | 控制台 | 命令行自检 / 交互模式 |
+| `PlcSim` | 控制台 | 命令行自检 / 交互模式，被 UI 与 MCP 共同引用 |
+| `PlcSim.Mcp` | 控制台（stdio） | MCP 服务器，供 AI 客户端读写模拟 PLC |
 
 - 右键 `PlcSim.UI` → **设为启动项目** → F5 直接开窗口；`config` 已作为解决方案文件夹加进来，`simconfig.json` 可在 VS 里直接编辑。
 - 需要 **.NET 10 SDK**（本机 10.0.300）与能识别 `net10.0` 的 VS 2022 版本；VS 偏旧时终端执行 `dotnet build PlcSim.sln` 等效（Debug / Release 均已验证 0 警告 0 错误）。
@@ -164,6 +165,56 @@ dotnet run --project src/PlcSim.UI -- --scripttest # 不弹窗：跑脚本并用
 
 即脚本的写入不是只改内存，而是经 `ScriptWriteWord` 推到 HSL 虚拟服务端数据池，**真实上位机客户端能读回**。
 
+## MCP：让 AI 客户端直接操控模拟 PLC
+
+参考 [DDD_WRITING_HELPER](https://github.com/zhou2228653446/DDD_WRITING_HELPER) 的 `编辑器.Mcp`：**独立工程 `src/PlcSim.Mcp`，不重写任何业务逻辑，全部 ProjectReference 复用 `PlcSim`**，自研 JSON-RPC 2.0 + stdio（本机无 MCP SDK 缓存，零外部依赖也省掉运行时编译风险）。已加入 `PlcSim.sln`。
+
+| 项 | 说明 |
+|---|---|
+| 传输 | stdio，每行一条 JSON-RPC 2.0；**stdout 只走协议，日志全部走 stderr** |
+| 方法 | `initialize` / `ping` / `tools/list` / `tools/call` / `resources/list` / `resources/read` / `shutdown`；通知不回复 |
+| 工具 | 20 个，首个是 `guide`；`initialize.instructions` 注入内置手册 `AgentGuide.md`（BEGIN/END:instructions 段落） |
+| 资源 | `plc://guide`、`plc://protocols`、`plc://points` |
+| 错误码 | -32700 解析 / -32600 无效请求 / -32601 方法不存在 / -32602 参数错 / -32603 内部错 |
+
+工具地图：
+
+| 类别 | 工具 |
+|---|---|
+| 入门 / 状态 | `guide`、`plc_status`、`plc_list_protocols`、`plc_list_points` |
+| 服务 | `plc_start`（可传 keys）、`plc_stop` |
+| 读写 | `plc_read`（address/count）、`plc_write`（address/value，推到全部协议数据池）、`plc_trigger` |
+| 脚本 | `plc_run_script`、`plc_stop_script`、`plc_get_script`、`plc_save_script` |
+| 业务 | `plc_set_scenario`、`plc_inject_fault` |
+| 配置 | `plc_get_template`、`plc_set_template`、`plc_save_config`、`plc_reset_memory` |
+
+### 接入
+
+```bash
+dotnet run --project src/PlcSim.Mcp -- --print-config   # 输出可直接粘贴的 mcpServers 片段
+dotnet run --project src/PlcSim.Mcp -- --selftest        # 协议自检，31 项断言
+```
+
+把片段（或 `docs/mcp-config-example.json`）里的 `mcpServers` 一节复制进 Claude Desktop / WorkBuddy / Cursor / Cline 等客户端的 MCP 配置，`command` 指向本机 `PlcSim.Mcp.exe` 绝对路径（JSON 里反斜杠写两个），重启客户端即可。
+
+**不自动写客户端配置文件** —— 那属于你的个人配置目录，改动前需要你显式确认；这里只打印片段由你手动粘贴。
+
+### 安全设计
+
+- 写文件的工具（`plc_save_script` / `plc_save_config` / `plc_reset_memory`）**必须显式传 `confirm=true`**，否则拒绝执行；自检里验证了拒绝路径，不会静默写盘。
+- MCP 是独立进程，与 Avalonia UI 各持一份内存镜像；两端同时改同一地址时以后写为准，建议只用一端控制。
+
+### 验证
+
+```
+--selftest   通过 31，失败 0
+             含：真实 OmronFinsNet 客户端读回 D3500 = 0x1234（MCP 写入 → 协议数据池）
+                 脚本变量 v=4660、运行中 S7 模板即时生效、无 confirm 被拒绝
+stdio 握手   3 个请求 + 1 个通知 → 恰好 3 行 JSON 响应，通知不回
+```
+
+⚠️ 若 VS 里正在运行 `PlcSim.UI`，命令行 `dotnet build PlcSim.sln` 会因 `PlcSim.dll` 被占用而失败（文件被运行中的进程锁定）；关掉运行中的程序或在 VS 内构建即可。单独 `dotnet build src/PlcSim.Mcp/PlcSim.Mcp.csproj` 不受影响。
+
 ## 交互命令（控制台）
 
 | 命令 | 作用 |
@@ -211,8 +262,14 @@ src/PlcSim.UI/
   MainViewModel.cs           协议勾选 / 场景 / 地址编辑 / 变量监视 / 日志
   ScriptViewModel.cs         脚本编辑、运行/停止、保存与示例
   Program.cs                 桌面入口 + --vmcheck / --headless / --scripttest
+src/PlcSim.Mcp/
+  Program.cs                 stdio 入口 + --selftest（31 项）+ --print-config
+  McpServer.cs               JSON-RPC 2.0 分帧、方法路由、resources
+  PlcTools.cs                20 个 MCP 工具，复用 SimulatorSession/ScriptEngine
+  AgentGuide.md              内置手册（instructions / guide / plc://guide 同源）
 config/simconfig.json        端口、点位、地址模板配置
 config/plcsim.script         可编辑行为脚本
+docs/mcp-config-example.json MCP 客户端配置片段
 ```
 
 ## 自检实测结论（HSL 12.9.1 / .NET 10，本机跑通）
