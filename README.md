@@ -36,6 +36,20 @@
 
 ⚠️ 多个协议默认端口可能重复（502 / 2000 / 5000 / 9600 / 44818 各有多家使用），**同时启用时必须为每个实例配不同 Port**；端口冲突时 `Start()` 会报"端口被占用"。串口类协议（HostLink / Mewtocol / PPI / FxSerial 等）需要虚拟串口对，TCP loopback 自检不适用。
 
+## Visual Studio 打开
+
+双击根目录 **`PlcSim.sln`**（传统 `.sln` 格式）即可加载两个项目：
+
+| 项目 | 类型 | 用途 |
+|---|---|---|
+| `PlcSim.UI` | Avalonia 桌面（WinExe） | **主界面**，建议设为启动项目 |
+| `PlcSim` | 控制台 | 命令行自检 / 交互模式 |
+
+- 右键 `PlcSim.UI` → **设为启动项目** → F5 直接开窗口；`config` 已作为解决方案文件夹加进来，`simconfig.json` 可在 VS 里直接编辑。
+- 需要 **.NET 10 SDK**（本机 10.0.300）与能识别 `net10.0` 的 VS 2022 版本；VS 偏旧时终端执行 `dotnet build PlcSim.sln` 等效（Debug / Release 均已验证 0 警告 0 错误）。
+- 控制台项目带参数调试：右键项目 → 属性 → 调试 → 命令行参数，填 `--selftest` / `--smoke` / `--selftest-all`。
+- `.NET 10` 的 `dotnet new sln` 默认生成 `.slnx`，本项目特意用 `--format sln` 生成传统 `.sln`，避免老版本 VS 打不开。
+
 ## 运行
 
 ```bash
