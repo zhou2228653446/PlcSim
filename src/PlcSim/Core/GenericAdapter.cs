@@ -15,7 +15,7 @@ public sealed class GenericAdapter : AdapterBase
     private readonly MethodInfo _write;
 
     public GenericAdapter(ProtocolDefinition definition, AdapterOptions options)
-        : base((DeviceServer)Activator.CreateInstance(definition.ServerType)!, options)
+        : base((DeviceServer)ProtocolCatalog.CreateWithDefaultCtor(definition.ServerType), options)
     {
         _definition = definition;
         AddressTemplate = definition.AddressTemplate;

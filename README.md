@@ -19,10 +19,19 @@
 
 | 分类 | 数量 | 代表 |
 |---|---|---|
-| PLC | 28 | AB CIP/PCCC、Beckhoff ADS、GE SRTP、Omron CIP/FINS UDP/HostLink、Siemens FetchWrite/PPI、三菱 A3C/FxLinks/FxSerial、松下 Mewtocol、基恩士 Nano、LSis、富士 SPB/SPH、永宏 Fatek、信捷 XinJE、横河 Link、Vigor、Toyopuc、Cimon、DigitronCPL、Memobus TCP、Yokogawa |
+| PLC | 29 | AB CIP/PCCC、Beckhoff ADS、GE SRTP、Omron CIP/FINS UDP/HostLink、Siemens FetchWrite/PPI、三菱 A1E/A3C/FxLinks/FxSerial、松下 Mewtocol、基恩士 Nano、LSis、富士 SPB/SPH、永宏 Fatek、信捷 XinJE、横河 Link、Vigor、Toyopuc、Cimon、DigitronCPL、Memobus TCP、Yokogawa |
 | 仪表/规约 | 5 | DLT645、DLT645-1997、DLT698、IEC104、RKC 温控 |
 | 机器人 | 1 | FANUC |
 | 其他 | 4 | Turck Reader 等 |
+
+此外，内置 **15 种非寄存器自由协议与 HSL 通信/IoT/Web/专用服务端**（独立于单台 PLC 模型，可并行运行）：
+- **自由协议**：`tcp-free`（Raw / `\n` / `\r\n` / `HslMessage` 分帧、ASCII/UTF-8/HEX、Echo/固定/规则自动应答、主动群发）、`udp-free`
+- **HSL 网络**：`hsl-udp`、`hsl-simplify`、`hsl-complex`、`hsl-push`
+- **IoT / Web**：`mqtt-broker`、`websocket`、`http-server`
+- **文件 / 转发**：`ftp-server`、`tcp-forward`（透明转发与双向抓包）
+- **工业专用**：`sick-icr`（扫码枪）、`toledo-scale`（电子秤）、`open-protocol`（拧紧枪）、`secs-hsms`（半导体 HSMS）
+
+`--list` 列出全部 39 个寄存器设备 + 15 个通信服务 + 24 个程序集扫描类；`--selftest-comm` 对全部 15 个通信服务做端到端真连真收发自检。
 
 `--list` 列出全部 key / 分类 / 默认端口 / 地址示例 / 是否有 TCP 客户端；`--selftest-all` 用隔离端口池 21001+ 逐个起服务、反射读写数据池、并用 HSL 客户端做端到端读写，自动探测各协议真正可用的地址语法（`D100` / `M100` / `A9:0` / `100` / `R100` / `DB1.DBW200` 等）。实测到的地址已写入 `AddressOverrides` 作为默认值。
 

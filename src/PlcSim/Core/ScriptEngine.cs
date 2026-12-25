@@ -113,10 +113,12 @@ public sealed class ScriptEngine : IDisposable
                     _session.DeviceWrite(deviceKey, addressText, value);
                     Emit($"WRITE {deviceKey}:{addressText} <- {value} (0x{value:X4}) -> 仅该设备");
                 }
-                else if (_session.GetDevice()?.PointMap.ContainsKey(addressText) == true)
+                else if (_session.GetDevice() is { } dev)
                 {
                     _session.DeviceWrite(null, addressText, value);
-                    Emit($"WRITE {addressText} <- {value} (0x{value:X4}) -> 当前 PLC");
+                    if (TryParseDWordOffset(addressText, out var legacyOffset))
+                        _session.Memory.Set(legacyOffset, value);
+                    Emit($"WRITE {addressText} <- {value} (0x{value:X4}) -> 当前 PLC ({dev.ProtocolKey})");
                 }
                 else
                 {
@@ -133,7 +135,7 @@ public sealed class ScriptEngine : IDisposable
                 var (deviceKey, addressText) = SplitDevice(parts.Item1);
                 var value = deviceKey is not null
                     ? _session.DeviceRead(deviceKey, addressText)
-                    : _session.GetDevice()?.PointMap.ContainsKey(addressText) == true
+                    : _session.GetDevice() is not null
                         ? _session.DeviceRead(null, addressText)
                         : _session.ScriptReadWord(ParseAddress(addressText));
                 _variables[NormalizeVar(parts.Item2)] = value;
@@ -157,20 +159,23 @@ public sealed class ScriptEngine : IDisposable
             case "WAIT_UNTIL":
             {
                 var match = Regex.Match(args, @"^(\S+)\s*(>=|<=|==|!=|>|<)\s*(\S+)(?:\s+(\d+))?$");
-                if (!match.Success) throw new FormatException("WAIT_UNTIL 语法：<地址> <比较符> <值> [超时ms]");
-                var offset = ParseAddress(match.Groups[1].Value);
+                if (!match.Success) throw new FormatException("WAIT_UNTIL 语法：<地址/点位> <比较符> <值> [超时ms]");
+                var addrText = match.Groups[1].Value;
                 var op = match.Groups[2].Value;
                 var expected = Eval(match.Groups[3].Value);
                 var timeout = match.Groups[4].Success ? int.Parse(match.Groups[4].Value) : 5000;
                 var deadline = DateTime.UtcNow.AddMilliseconds(timeout);
+                var useDevice = _session.GetDevice() is not null;
+                var offset = useDevice ? 0 : ParseAddress(addrText);
                 while (!token.IsCancellationRequested)
                 {
-                    if (Compare(_session.ScriptReadWord(offset), op, expected))
+                    var current = useDevice ? _session.DeviceRead(null, addrText) : _session.ScriptReadWord(offset);
+                    if (Compare(current, op, expected))
                     {
-                        Emit($"WAIT_UNTIL D{offset} {op} {expected} 满足");
+                        Emit($"WAIT_UNTIL {addrText} {op} {expected} 满足");
                         return null;
                     }
-                    if (DateTime.UtcNow >= deadline) { Emit($"WAIT_UNTIL D{offset} 超时（{timeout}ms）"); return null; }
+                    if (DateTime.UtcNow >= deadline) { Emit($"WAIT_UNTIL {addrText} 超时（{timeout}ms）"); return null; }
                     await Task.Delay(50, token);
                 }
                 return null;
@@ -258,6 +263,13 @@ public sealed class ScriptEngine : IDisposable
         if (colon > 0 && _session.GetDevice(text[..colon]) is not null)
             return (text[..colon], text[(colon + 1)..]);
         return (null, text);
+    }
+
+    private static bool TryParseDWordOffset(string text, out int offset)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith('D') || trimmed.StartsWith('d')) trimmed = trimmed[1..];
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out offset) && offset >= 0;
     }
 
     private static int ParseAddress(string text)

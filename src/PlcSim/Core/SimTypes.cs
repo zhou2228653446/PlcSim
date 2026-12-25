@@ -42,6 +42,7 @@ public sealed class AdapterOptions
 {
     public bool Enabled { get; set; } = true;
     public int Port { get; set; }
+    public string? BindIp { get; set; }
     public int WordCount { get; set; } = 6000;
 
     /// <summary>可编辑的原生地址模板，占位符 {0} = 逻辑字偏移 × Scale。</summary>
@@ -60,6 +61,7 @@ public sealed class AddressTemplateConfig
 public sealed class DeviceConfig
 {
     public string Protocol { get; set; } = "";
+    public string BindIp { get; set; } = "0.0.0.0";
     public int Port { get; set; }
     public Dictionary<string, int> Areas { get; set; } = new();
     public string DefaultArea { get; set; } = "DM";
@@ -122,13 +124,37 @@ public sealed class SimConfig
     /// </summary>
     public Dictionary<string, List<string>> WatchItemsByProtocol { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>自由协议与 HSL 通信服务持久化配置。</summary>
+    public CommStartOptions Comm { get; set; } = new();
+
+    /// <summary>非阻塞 PLC 地址联动规则持久化配置。</summary>
+    public List<PlcRuleConfig> Rules { get; set; } = new();
+
     public BehaviorOptions Behavior { get; set; } = new();
+}
+
+/// <summary>可序列化的 PLC 地址联动规则配置。</summary>
+public sealed class PlcRuleConfig
+{
+    public string Id { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public string WatchAddress { get; set; } = "";
+    public string Operator { get; set; } = "==";
+    public ushort TargetValue { get; set; }
+    public string WriteAddress { get; set; } = "";
+    public ushort WriteValue { get; set; }
+    public int DelayMs { get; set; }
+    public bool OneShot { get; set; }
+    public bool EdgeTriggered { get; set; } = true;
 }
 
 public static class HslConvert
 {
     public static SimResult<byte[]> Bytes(OperateResult<byte[]> result) =>
         result.IsSuccess ? SimResult<byte[]>.Success(result.Content) : SimResult<byte[]>.Fail(result.Message);
+
+    public static SimResult<T> Value<T>(OperateResult<T> result) =>
+        result.IsSuccess ? SimResult<T>.Success(result.Content) : SimResult<T>.Fail(result.Message);
 
     public static SimResult Plain(OperateResult result) =>
         result.IsSuccess ? SimResult.Success() : SimResult.Fail(result.Message);

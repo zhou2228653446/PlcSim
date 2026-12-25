@@ -42,12 +42,28 @@ public sealed class ModbusTcpAdapter(AdapterOptions options)
 public sealed class SiemensS7Adapter(AdapterOptions options)
     : AdapterBase(new SiemensS7Server(), options)
 {
+    private readonly HashSet<int> _addedDbs = new() { 1, 2, 3, 4, 5 };
+
     public override PlcProtocol Protocol => PlcProtocol.SiemensS7;
     public override string Key => "siemens-s7";
     public override string DisplayName => "西门子 S7 (S7-1200 虚拟)";
     public override WordByteOrder Order => WordByteOrder.BigEndian;
     public override ReadLengthUnit LengthUnit => ReadLengthUnit.Byte;
     public override string AddressExample => "DB1.DBW0";
+
+    public override void EnsureArea(string areaOrAddress, int byteLength = 4096)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(areaOrAddress ?? "", @"^DB(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out var db) || db <= 0) return;
+        if (!_addedDbs.Add(db)) return;
+        try
+        {
+            ((SiemensS7Server)Server).AddDbBlock(db, Math.Max(byteLength, 4096));
+            Emit($"已启用 S7 数据块 DB{db} ({Math.Max(byteLength, 4096)} 字节)");
+        }
+        catch { /* 已存在或不支持时忽略 */ }
+    }
+
     public override SimResult<byte[]> ReadRaw(string address, ushort length) =>
         HslConvert.Bytes(((SiemensS7Server)Server).Read(address, length));
     public override SimResult WriteRaw(string address, byte[] data) =>

@@ -1,319 +1,691 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="PlcSim.UI.MainWindow"
-        Width="1280" Height="840" MinWidth="1000" MinHeight="620"
-        Title="PlcSim · 本地模拟 PLC（HSL 12.9.1）">
+        Width="1360" Height="880" MinWidth="1040" MinHeight="660"
+        Title="PlcSim · 本地模拟 PLC 工作台（HSL 12.9.1）">
 
     <Grid RowDefinitions="Auto,*,Auto" Margin="12">
 
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="PlcSim 本地模拟 PLC" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock Text="HSL 12.9.1 · 一次只模拟一台 PLC" FontSize="12" Foreground="#777777" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding StatusText}" FontSize="13" Foreground="#1D7A46" Margin="16,0,0,0" VerticalAlignment="Center"/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button Content="启动" Command="{Binding StartCommand}" Width="92" Margin="0,0,6,0" HorizontalContentAlignment="Center"/>
-                <Button Content="停止" Command="{Binding StopCommand}" Width="92" HorizontalContentAlignment="Center"/>
-            </StackPanel>
-        </Grid>
+        <!-- 顶栏：品牌标识 + 运行态徽章 + 主启停 -->
+        <Border Grid.Row="0" Classes="card" Padding="14,10" Margin="0,0,0,10">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Spacing="10">
+                    <Border Background="#2563EB" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                        <TextBlock Text="PLC" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12" FontFamily="Consolas"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="PlcSim 本地模拟 PLC" FontSize="17" FontWeight="Bold" Foreground="#0F172A"/>
+                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                <TextBlock FontSize="11" Foreground="#1D4ED8" FontFamily="Consolas">
+                                    <Run Text="{Binding ActiveProtocolLabel}"/>
+                                    <Run Text=" "/>
+                                    <Run Text="{Binding ActivePortLabel}"/>
+                                </TextBlock>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="HSL 12.9.1 · 单台 PLC 仿真模型（切换品牌即切换协议与原生地址体系）"
+                                   FontSize="11" Foreground="#64748B"/>
+                    </StackPanel>
 
-        <Grid Grid.Row="1" ColumnDefinitions="370,*">
+                    <Border Background="{Binding StatusBg}" CornerRadius="12" Padding="10,4" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Width="8" Height="8" Fill="{Binding StatusDotBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding StatusText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusFg}"/>
+                        </StackPanel>
+                    </Border>
 
-            <Border Grid.Column="0" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="8">
-                <Grid RowDefinitions="Auto,Auto,Auto,*">
-                    <TextBlock Grid.Row="0" Text="当前 PLC 协议（单选）" FontSize="13" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Row="1" TextWrapping="Wrap" FontSize="11" Foreground="#777777" Margin="0,4,0,6"
-                               Text="38 个 HSL 虚拟服务端里选 1 个作为当前 PLC；点「启动」只监听选中的这一个端口。地址区与点位映射在 config 的 Device 段配置。"/>
-                    <TextBlock Grid.Row="2" Text="协议 / 端口 / 状态" FontSize="11" Foreground="#888888" Margin="0,0,0,3"/>
+                    <Border Background="#FEE2E2" BorderBrush="#FCA5A5" BorderThickness="1" CornerRadius="12"
+                            Padding="10,4" VerticalAlignment="Center" IsVisible="{Binding HasFault}">
+                        <TextBlock Text="{Binding FaultBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="#B91C1C"/>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Content="启动服务" Classes="primary" Command="{Binding StartCommand}" Width="96" Height="34"/>
+                    <Button Content="停止服务" Classes="danger" Command="{Binding StopCommand}" Width="96" Height="34"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 主体：左侧协议选型栏 + 右侧遥测/控制台/Tabs/日志 -->
+        <Grid Grid.Row="1" ColumnDefinitions="340,*">
+
+            <!-- 左侧：38 协议单选 + 搜索/分类过滤 -->
+            <Border Grid.Column="0" Classes="card" Padding="10">
+                <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                        <TextBlock Grid.Column="0" Text="PLC 协议选型（单选）" Classes="title" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Background="#F1F5F9" CornerRadius="10" Padding="7,2">
+                            <TextBlock Text="{Binding Protocols.Count, StringFormat='共 {0} 种'}" FontSize="10" Foreground="#475569"/>
+                        </Border>
+                    </Grid>
+
+                    <Grid Grid.Row="1" ColumnDefinitions="*,96" Margin="0,0,0,8">
+                        <TextBox Grid.Column="0" Text="{Binding ProtocolSearchText}" Watermark="搜索协议名 / key..." FontSize="11" Margin="0,0,6,0"/>
+                        <ComboBox Grid.Column="1" ItemsSource="{Binding ProtocolCategories}" SelectedItem="{Binding SelectedProtocolCategory}" FontSize="11"/>
+                    </Grid>
+
+                    <Grid Grid.Row="2" ColumnDefinitions="24,*,74,56" Margin="6,0,6,4">
+                        <TextBlock Grid.Column="1" Text="协议名称 / Key" Classes="th"/>
+                        <TextBlock Grid.Column="2" Text="端口" Classes="th"/>
+                        <TextBlock Grid.Column="3" Text="状态" Classes="th"/>
+                    </Grid>
+
                     <ScrollViewer Grid.Row="3">
-                        <ItemsControl ItemsSource="{Binding Protocols}">
+                        <ItemsControl ItemsSource="{Binding FilteredProtocols}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid ColumnDefinitions="Auto,*,76,62" Margin="0,2">
-                                        <RadioButton Grid.Column="0" GroupName="currentPlcProtocol" IsChecked="{Binding Enabled}" VerticalAlignment="Center"/>
-                                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
-                                            <TextBlock Text="{Binding Name}" FontSize="12"/>
-                                            <TextBlock Text="{Binding Key}" FontSize="10" Foreground="#888888"/>
-                                        </StackPanel>
-                                        <TextBox Grid.Column="2" Text="{Binding Port}" FontSize="11" Padding="3" Margin="3,0" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="3" Text="{Binding Status}" FontSize="10" Foreground="#1D7A46" VerticalAlignment="Center"/>
-                                    </Grid>
+                                    <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="6,5" Margin="0,0,0,4">
+                                        <Grid ColumnDefinitions="24,*,74,56">
+                                            <RadioButton Grid.Column="0" GroupName="currentPlcProtocol" IsChecked="{Binding Enabled}" VerticalAlignment="Center"/>
+                                            <StackPanel Grid.Column="1" Margin="2,0,4,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <TextBlock Text="{Binding Key}" FontSize="10" Foreground="#64748B" FontFamily="Consolas"/>
+                                                    <TextBlock Text="·" FontSize="10" Foreground="#CBD5E1"/>
+                                                    <TextBlock Text="{Binding Category}" FontSize="10" Foreground="#94A3B8"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <TextBox Grid.Column="2" Text="{Binding Port}" FontSize="11" FontFamily="Consolas" Padding="5,3" Margin="2,0" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding Status}" FontSize="10" FontWeight="SemiBold" Foreground="#15803D" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                        </Grid>
+                                    </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
+
+                    <Border Grid.Row="4" Background="#F8FAFC" CornerRadius="6" Padding="8,6" Margin="0,6,0,0">
+                        <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="60,*">
+                                <TextBlock Grid.Column="0" Text="监听 IP" FontSize="11" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" Text="{Binding BindIpText}" Watermark="0.0.0.0 或本机 IP" FontSize="11" FontFamily="Consolas" Padding="6,3"/>
+                            </Grid>
+                            <TextBlock Text="提示：单台模型只监听选中的 1 个协议。换 IP/端口后点「启动服务」生效，点「保存配置」持久化。"
+                                       FontSize="10" Foreground="#64748B" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 
-            <Grid Grid.Column="1" RowDefinitions="Auto,2*,*" Margin="10,0,0,0">
+            <!-- 右侧工作区 -->
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,2*,190" Margin="10,0,0,0">
 
-                <Border Grid.Row="0" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
-                    <StackPanel>
-                        <TextBlock Text="场景与故障注入" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                        <WrapPanel Orientation="Horizontal">
-                            <TextBlock Text="场景" VerticalAlignment="Center" Margin="0,0,6,6"/>
-                            <ComboBox ItemsSource="{Binding Scenarios}" SelectedItem="{Binding SelectedScenario}" Width="132" Margin="0,0,14,6"/>
-                            <TextBlock Text="故障" VerticalAlignment="Center" Margin="0,0,6,6"/>
-                            <ComboBox ItemsSource="{Binding Faults}" SelectedItem="{Binding SelectedFault}" Width="158" Margin="0,0,14,6"/>
-                            <Button Content="手动触发" Command="{Binding TriggerCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
-                            <Button Content="推送产品码" Command="{Binding PushCodeCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
-                            <Button Content="复位镜像" Command="{Binding ResetCommand}" Padding="10,4" Margin="0,0,6,6" FontSize="11"/>
-                            <Button Content="清空日志" Command="{Binding ClearLogCommand}" Padding="10,4" Margin="0,0,0,6" FontSize="11"/>
+                <!-- 1. 实时 KPI 遥测卡（4 格） -->
+                <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*" Margin="0,0,0,8">
+                    <Border Grid.Column="0" Classes="kpi" Margin="0,0,6,0">
+                        <StackPanel Spacing="2">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="PLC 心跳" Classes="muted"/>
+                                <Ellipse Grid.Column="1" Width="9" Height="9" Fill="{Binding HeartbeatDotBrush}" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding KpiHeartbeatText}" FontSize="20" FontWeight="Bold" FontFamily="Consolas" Foreground="#0F172A"/>
+                            <TextBlock Text="{Binding KpiHeartbeatSubtext}" FontSize="10" Foreground="#64748B"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Classes="kpi" Margin="0,0,6,0">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="耐压触发信号" Classes="muted"/>
+                            <TextBlock Text="{Binding KpiTriggerText}" FontSize="20" FontWeight="Bold" FontFamily="Consolas" Foreground="#0F172A"/>
+                            <TextBlock Text="{Binding KpiHoldText}" FontSize="10" Foreground="#64748B"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Classes="kpi" Background="{Binding KpiResultBg}" Margin="0,0,6,0">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="当前测试结果" FontSize="11" Foreground="{Binding KpiResultFg}"/>
+                            <TextBlock Text="{Binding KpiResultText}" FontSize="19" FontWeight="Bold" FontFamily="Consolas" Foreground="{Binding KpiResultFg}"/>
+                            <TextBlock Text="{Binding KpiResultSubtext}" FontSize="10" Foreground="{Binding KpiResultFg}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="3" Classes="kpi">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="最新产品码 (INV)" Classes="muted"/>
+                            <TextBlock Text="{Binding KpiProductCodeText}" FontSize="15" FontWeight="Bold" FontFamily="Consolas"
+                                       Foreground="#1D4ED8" TextTrimming="CharacterEllipsis" Margin="0,3,0,2"/>
+                            <TextBlock Text="{Binding KpiProductCodeHex, StringFormat='首字 {0}'}" FontSize="10" Foreground="#64748B" FontFamily="Consolas"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 2. 业务场景、故障注入与快捷调试栏 -->
+                <Border Grid.Row="1" Classes="card" Padding="10,8" Margin="0,0,0,8">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="业务场景" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Margin="0,0,6,4"/>
+                            <ComboBox ItemsSource="{Binding Scenarios}" SelectedItem="{Binding SelectedScenario}" Width="122" FontSize="12" Margin="0,0,12,4"/>
+
+                            <TextBlock Text="故障注入" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Margin="0,0,6,4"/>
+                            <ComboBox ItemsSource="{Binding Faults}" SelectedItem="{Binding SelectedFault}" Width="146" FontSize="12" Margin="0,0,14,4"/>
+
+                            <Button Content="手动触发" Classes="primary" Command="{Binding TriggerCommand}" Padding="11,5" Margin="0,0,6,4" FontSize="11"/>
+                            <Button Content="推送产品码" Classes="secondary" Command="{Binding PushCodeCommand}" Padding="10,5" Margin="0,0,6,4" FontSize="11"/>
+                            <Button Content="复位内存" Classes="secondary" Command="{Binding ResetCommand}" Padding="10,5" Margin="0,0,6,4" FontSize="11"/>
+                            <Button Content="清空日志" Classes="secondary" Command="{Binding ClearLogCommand}" Padding="10,5" Margin="0,0,0,4" FontSize="11"/>
                         </WrapPanel>
-                    </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" Margin="8,0,0,0">
+                            <TextBox Text="{Binding ManualOffsetText}" Width="92" Watermark="点位/地址" FontSize="11" FontFamily="Consolas"/>
+                            <TextBox Text="{Binding ManualValueText}" Width="66" Watermark="0-65535" FontSize="11" FontFamily="Consolas"/>
+                            <Button Content="写入" Classes="secondary" Command="{Binding WriteWordCommand}" Padding="8,5" FontSize="11"/>
+                            <Button Content="读取" Classes="secondary" Command="{Binding ReadWordCommand}" Padding="8,5" FontSize="11"/>
+                            <TextBlock Text="{Binding ManualReadText}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11" Foreground="#1D4ED8" Margin="4,0,0,0"/>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
-                <TabControl Grid.Row="1" Margin="0,0,0,8" Padding="0">
+                <!-- 3. 核心功能选项卡 -->
+                <Border Grid.Row="2" Classes="card" Padding="4" Margin="0,0,0,8">
+                    <TabControl Padding="0">
 
-                    <TabItem Header="变量监视">
-                        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="8">
-                            <TextBlock Grid.Row="0" Text="{Binding WatchHeader}"
-                                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            <TextBlock Grid.Row="1" Text="每个 PLC 的监视地址各自独立保存：切换左侧协议后，此列表自动换成该 PLC 自己的监视项（含自定义项）"
-                                       FontSize="11" Foreground="#888888" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                            <Grid Grid.Row="2" ColumnDefinitions="170,*,170,34" Margin="0,8,0,3">
-                                <TextBlock Grid.Column="0" Text="点位" FontSize="11" Foreground="#888888"/>
-                                <TextBlock Grid.Column="1" Text="原生地址 · 区" FontSize="11" Foreground="#888888"/>
-                                <TextBlock Grid.Column="2" Text="当前值" FontSize="11" Foreground="#888888"/>
-                                <TextBlock Grid.Column="3" Text="" FontSize="11"/>
-                            </Grid>
-                            <ScrollViewer Grid.Row="3">
-                                <ItemsControl ItemsSource="{Binding Watch}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid ColumnDefinitions="170,*,170,34" Margin="0,1">
-                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Note}" FontSize="11" Foreground="#185FA5" FontFamily="Consolas"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontFamily="Consolas"/>
-                                                <Button Grid.Column="3" Content="×" FontSize="10" Padding="2,0"
-                                                        IsVisible="{Binding IsCustom}"
-                                                        Command="{Binding $parent[ItemsControl].DataContext.RemoveWatchCommand}"
-                                                        CommandParameter="{Binding}"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                            <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,6,0,0">
-                                <TextBlock Text="添加监视" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
-                                <TextBox Text="{Binding NewWatchAddress}" Width="220" Watermark="点位名或地址：TriggerInv / D3010 / 3010" FontSize="11" Margin="0,0,6,0"/>
-                                <Button Content="添加" Command="{Binding AddWatchCommand}" Padding="10,3" FontSize="11"/>
-                            </StackPanel>
-                        </Grid>
-                    </TabItem>
+                        <!-- Tab 1: 变量监视 -->
+                        <TabItem Header="变量监视">
+                            <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+                                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="{Binding WatchHeader}" Classes="title"/>
+                                        <TextBlock Text="监视表按协议独立保存；切换左侧协议后自动切换为对应 PLC 的点位与自定义监视项" Classes="muted" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Background="#EFF6FF" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Watch.Count, StringFormat='监视 {0} 项'}" FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+                                    </Border>
+                                </Grid>
 
-                    <TabItem Header="地址配置（可编辑）">
-                        <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="8">
+                                <Grid Grid.Row="1" ColumnDefinitions="170,*,160,112" Margin="8,0,8,4">
+                                    <TextBlock Grid.Column="0" Text="点位名 / 地址" Classes="th"/>
+                                    <TextBlock Grid.Column="1" Text="原生地址 · 所属区" Classes="th"/>
+                                    <TextBlock Grid.Column="2" Text="当前实时值" Classes="th"/>
+                                    <TextBlock Grid.Column="3" Text="快捷操作" Classes="th"/>
+                                </Grid>
 
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                                <TextBlock Text="模板仅作未映射地址的格式化兜底（不再是地址模型）；设备与点位见「设备监视」" FontSize="11" Foreground="#777777" VerticalAlignment="Center"/>
-                                <Button Content="立即应用" Command="{Binding ApplyTemplatesCommand}" Padding="10,3" Margin="10,0,6,0" FontSize="11"/>
-                                <Button Content="保存配置" Command="{Binding SaveConfigCommand}" Padding="10,3" FontSize="11"/>
-                                <TextBlock Text="{Binding ConfigPathText}" FontSize="10" Foreground="#999999" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                            </StackPanel>
-
-                            <Grid Grid.Row="1" ColumnDefinitions="*,*">
-                                <Border Grid.Column="0" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6">
-                                    <Grid RowDefinitions="Auto,Auto,*">
-                                        <TextBlock Grid.Row="0" Text="协议原生地址模板（38 个）" FontSize="12" FontWeight="SemiBold"/>
-                                        <Grid Grid.Row="1" ColumnDefinitions="132,*,54" Margin="0,5,0,2">
-                                            <TextBlock Grid.Column="0" Text="协议 key" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="1" Text="模板" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="2" Text="倍率" FontSize="10" Foreground="#888888"/>
-                                        </Grid>
-                                        <ScrollViewer Grid.Row="2">
-                                            <ItemsControl ItemsSource="{Binding Templates}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="132,*,54" Margin="0,1">
-                                                            <TextBlock Grid.Column="0" Text="{Binding Key}" FontSize="10" VerticalAlignment="Center"/>
-                                                            <TextBox Grid.Column="1" Text="{Binding Template}" FontSize="10" Padding="2" Margin="2,0"/>
-                                                            <TextBox Grid.Column="2" Text="{Binding Scale}" FontSize="10" Padding="2" Margin="2,0"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
-                                    </Grid>
-                                </Border>
-
-                                <Border Grid.Column="1" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6" Margin="8,0,0,0">
-                                    <Grid RowDefinitions="Auto,Auto,*">
-                                        <TextBlock Grid.Row="0" Text="点位偏移（内置 12 + 自定义）" FontSize="12" FontWeight="SemiBold"/>
-                                        <Grid Grid.Row="1" ColumnDefinitions="132,64,*,28" Margin="0,5,0,2">
-                                            <TextBlock Grid.Column="0" Text="名称" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="1" Text="偏移" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="2" Text="说明" FontSize="10" Foreground="#888888"/>
-                                        </Grid>
-                                        <ScrollViewer Grid.Row="2">
-                                            <ItemsControl ItemsSource="{Binding PointRows}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="132,64,*,28" Margin="0,1">
-                                                            <TextBox Grid.Column="0" Text="{Binding Name}" FontSize="10" Padding="2" Margin="2,0"/>
-                                                            <TextBox Grid.Column="1" Text="{Binding Offset}" FontSize="10" Padding="2" Margin="2,0"/>
-                                                            <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="10" Foreground="#888888" VerticalAlignment="Center"/>
-                                                            <Button Grid.Column="3" Content="×" FontSize="10" Padding="2,0"
+                                <ScrollViewer Grid.Row="2">
+                                    <ItemsControl ItemsSource="{Binding Watch}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,0,3">
+                                                    <Grid ColumnDefinitions="170,*,160,112">
+                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Note}" FontSize="11" Foreground="#1D4ED8" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas" Foreground="#0F172A" VerticalAlignment="Center"/>
+                                                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                            <Button Content="+1" Classes="xs"
+                                                                    Command="{Binding $parent[ItemsControl].DataContext.WatchIncrementCommand}"
+                                                                    CommandParameter="{Binding}"/>
+                                                            <Button Content="置0" Classes="xs"
+                                                                    Command="{Binding $parent[ItemsControl].DataContext.WatchZeroCommand}"
+                                                                    CommandParameter="{Binding}"/>
+                                                            <Button Content="×" Classes="xs" Foreground="#DC2626"
                                                                     IsVisible="{Binding IsCustom}"
-                                                                    Command="{Binding RemoveCommand}" CommandParameter="{Binding}"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
-                                    </Grid>
-                                </Border>
-                            </Grid>
+                                                                    Command="{Binding $parent[ItemsControl].DataContext.RemoveWatchCommand}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
 
-                            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,6,0,0">
-                                <TextBlock Text="新增点位" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
-                                <TextBox Text="{Binding NewPointName}" Width="120" Watermark="名称" FontSize="10" Margin="0,0,6,0"/>
-                                <TextBox Text="{Binding NewPointOffset}" Width="82" Watermark="D3100" FontSize="10" Margin="0,0,6,0"/>
-                                <TextBox Text="{Binding NewPointNote}" Width="140" Watermark="备注" FontSize="10" Margin="0,0,6,0"/>
-                                <Button Content="添加" Command="{Binding AddPointCommand}" Padding="10,3" FontSize="11"/>
-                            </StackPanel>
+                                <Border Grid.Row="3" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,6,0,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="添加自定义监视" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"/>
+                                        <TextBox Text="{Binding NewWatchAddress}" Width="260" Watermark="点位名或原生地址：TriggerInv / D3010 / DB1.DBW60 / 3010" FontSize="11" FontFamily="Consolas"/>
+                                        <Button Content="添加监视" Classes="primary" Command="{Binding AddWatchCommand}" Padding="12,4" FontSize="11"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </TabItem>
 
-                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
-                                <TextBlock Text="手动读写" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
-                                <TextBox Text="{Binding ManualOffsetText}" Width="100" FontSize="10" Margin="0,0,6,0"/>
-                                <TextBox Text="{Binding ManualValueText}" Width="80" FontSize="10" Margin="0,0,6,0"/>
-                                <Button Content="写入" Command="{Binding WriteWordCommand}" Padding="10,3" FontSize="11" Margin="0,0,6,0"/>
-                                <Button Content="读取" Command="{Binding ReadWordCommand}" Padding="10,3" FontSize="11" Margin="0,0,6,0"/>
-                                <TextBlock Text="{Binding ManualReadText}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11"/>
-                            </StackPanel>
-                        </Grid>
-                    </TabItem>
-                    <TabItem Header="脚本（可编辑）">
-                        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                                <Button Content="运行" Command="{Binding Script.RunCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
-                                <Button Content="停止" Command="{Binding Script.StopCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
-                                <Button Content="重新载入" Command="{Binding Script.ReloadCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
-                                <Button Content="保存脚本" Command="{Binding Script.SaveCommand}" Padding="10,3" Margin="0,0,6,0" FontSize="11"/>
-                                <Button Content="载入示例" Command="{Binding Script.ExampleCommand}" Padding="10,3" Margin="0,0,10,0" FontSize="11"/>
-                                <TextBlock Text="{Binding Script.StatusText}" FontSize="11" Foreground="#1D7A46" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="{Binding Script.LineText}" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <TextBlock Grid.Row="1" Text="{Binding Script.PathText}" FontSize="10" Foreground="#999999" Margin="0,0,0,4"/>
-                            <TextBox Grid.Row="2" Text="{Binding Script.Text}" AcceptsReturn="True" AcceptsTab="True"
-                                     FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
-                                     VerticalContentAlignment="Top"/>
-                            <TextBlock Grid.Row="3" Margin="0,6,0,0" FontSize="10" Foreground="#777777" TextWrapping="Wrap"
-                                       Text="WRITE / READ / SET / SLEEP / WAIT_UNTIL / LABEL / GOTO / IF..GOTO / LOG / TRIGGER / SCENARIO / FAULT / RESET / PUSH / DUMP / END · 地址 D3010 · 变量 $x · 注释 # · 运行时内置行为引擎自动暂停"/>
-                        </Grid>
-                    </TabItem>
-                    <TabItem Header="Agent 活动">
-                        <Grid RowDefinitions="Auto,*" Margin="8">
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                                <CheckBox Content="跟随 Agent 操作" IsChecked="{Binding Agent.FollowEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="11"/>
-                                <TextBlock Text="{Binding Agent.StatusText}" FontSize="11" Foreground="#1D7A46" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <Button Content="清空列表" Command="{Binding Agent.ClearCommand}" Padding="10,3" Margin="0,0,12,0" FontSize="11"/>
-                                <TextBlock Text="{Binding Agent.FilePathText}" FontSize="10" Foreground="#999999" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <Grid Grid.Row="1" ColumnDefinitions="*,260">
-                                <Border Grid.Column="0" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6">
-                                    <Grid RowDefinitions="Auto,Auto,*">
-                                        <TextBlock Grid.Row="0" Text="实时操作流（MCP 独立进程写入，300ms 轮询增量）" FontSize="12" FontWeight="SemiBold"/>
-                                        <Grid Grid.Row="1" ColumnDefinitions="78,132,64,*,78,58,40" Margin="0,5,0,2">
-                                            <TextBlock Grid.Column="0" Text="时间" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="1" Text="工具" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="2" Text="类别" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="3" Text="摘要" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="4" Text="地址" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="5" Text="值" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="6" Text="结果" FontSize="10" Foreground="#888888"/>
-                                        </Grid>
-                                        <ScrollViewer Grid.Row="2">
-                                            <ItemsControl ItemsSource="{Binding Agent.Events}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="78,132,64,*,78,58,40" Margin="0,1">
-                                                            <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="10"/>
-                                                            <TextBlock Grid.Column="2" Text="{Binding Kind}" FontSize="10" Foreground="#777777"/>
-                                                            <TextBlock Grid.Column="3" Text="{Binding Summary}" FontSize="10" TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Grid.Column="4" Text="{Binding Address}" FontSize="10" FontFamily="Consolas"/>
-                                                            <TextBlock Grid.Column="5" Text="{Binding Value}" FontSize="10" FontFamily="Consolas"/>
-                                                            <TextBlock Grid.Column="6" Text="{Binding SuccessText}" FontSize="10"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
-                                    </Grid>
-                                </Border>
-                                <Border Grid.Column="1" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="4" Padding="6" Margin="8,0,0,0">
-                                    <Grid RowDefinitions="Auto,Auto,*">
-                                        <TextBlock Grid.Row="0" Text="最近写入（跟随开关可暂停刷新）" FontSize="12" FontWeight="SemiBold"/>
-                                        <Grid Grid.Row="1" ColumnDefinitions="70,*,60,60" Margin="0,5,0,2">
-                                            <TextBlock Grid.Column="0" Text="时间" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="1" Text="工具" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="2" Text="地址" FontSize="10" Foreground="#888888"/>
-                                            <TextBlock Grid.Column="3" Text="值" FontSize="10" Foreground="#888888"/>
-                                        </Grid>
-                                        <ScrollViewer Grid.Row="2">
-                                            <ItemsControl ItemsSource="{Binding Agent.RecentWrites}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="70,*,60,60" Margin="0,1">
-                                                            <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="10"/>
-                                                            <TextBlock Grid.Column="2" Text="{Binding Address}" FontSize="10" FontFamily="Consolas"/>
-                                                            <TextBlock Grid.Column="3" Text="{Binding Value}" FontSize="10" FontFamily="Consolas"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </Grid>
-                    </TabItem>
-                    <TabItem Header="当前 PLC 地址空间">
-                        <Grid RowDefinitions="Auto,Auto,*" Margin="8">
-                            <TextBlock Grid.Row="0" Text="{Binding DevicesSummary}" FontSize="11" Foreground="#1D7A46" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                            <Grid Grid.Row="1" ColumnDefinitions="100,130,150,160,70,70,*" Margin="0,0,0,3">
-                                <TextBlock Grid.Column="0" Text="设备" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="1" Text="协议" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="2" Text="逻辑点位" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="3" Text="原生地址（各自区）" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="4" Text="区" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="5" Text="类型" FontSize="10" Foreground="#888888"/>
-                                <TextBlock Grid.Column="6" Text="当前值" FontSize="10" Foreground="#888888"/>
-                            </Grid>
-                            <ScrollViewer Grid.Row="2">
-                                <ItemsControl ItemsSource="{Binding DevicePoints}">
+                        <!-- Tab 2: 当前 PLC 地址空间 -->
+                        <TabItem Header="当前 PLC 地址空间">
+                            <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="8">
+                                <TextBlock Grid.Row="0" Text="{Binding DevicesSummary}" FontSize="12" FontWeight="SemiBold" Foreground="#15803D" Margin="0,0,0,6"/>
+
+                                <ItemsControl Grid.Row="1" ItemsSource="{Binding DeviceAreaChips}" Margin="0,0,0,8">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid ColumnDefinitions="100,130,150,160,70,70,*" Margin="0,1">
-                                                <TextBlock Grid.Column="0" Text="{Binding DeviceKey}" FontSize="11"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Protocol}" FontSize="10" Foreground="#777777"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding PointName}" FontSize="11"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding Address}" FontSize="11" FontFamily="Consolas" Foreground="#185FA5"/>
-                                                <TextBlock Grid.Column="4" Text="{Binding Area}" FontSize="10"/>
-                                                <TextBlock Grid.Column="5" Text="{Binding Kind}" FontSize="10" Foreground="#888888"/>
-                                                <TextBlock Grid.Column="6" Text="{Binding ValueText}" FontSize="11" FontFamily="Consolas"/>
-                                            </Grid>
+                                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="4" Padding="8,3" Margin="0,0,6,4">
+                                                <TextBlock FontSize="11" FontFamily="Consolas" Foreground="#1D4ED8">
+                                                    <Run Text="{Binding Name}" FontWeight="Bold"/>
+                                                    <Run Text=" · "/>
+                                                    <Run Text="{Binding CapacityText}"/>
+                                                </TextBlock>
+                                            </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                            </ScrollViewer>
-                        </Grid>
-                    </TabItem>
-                </TabControl>
 
-                <Border Grid.Row="2" BorderBrush="#DDDDDD" BorderThickness="1" CornerRadius="6" Padding="10">
+                                <Grid Grid.Row="2" ColumnDefinitions="150,150,70,70,*" Margin="8,0,8,4">
+                                    <TextBlock Grid.Column="0" Text="逻辑点位" Classes="th"/>
+                                    <TextBlock Grid.Column="1" Text="原生地址" Classes="th"/>
+                                    <TextBlock Grid.Column="2" Text="区" Classes="th"/>
+                                    <TextBlock Grid.Column="3" Text="类型" Classes="th"/>
+                                    <TextBlock Grid.Column="4" Text="当前值" Classes="th"/>
+                                </Grid>
+
+                                <ScrollViewer Grid.Row="3">
+                                    <ItemsControl ItemsSource="{Binding DevicePoints}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,0,3">
+                                                    <Grid ColumnDefinitions="150,150,70,70,*">
+                                                        <TextBlock Grid.Column="0" Text="{Binding PointName}" FontSize="12" FontWeight="Medium"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Address}" FontSize="12" FontFamily="Consolas" Foreground="#1D4ED8"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Area}" FontSize="11" FontFamily="Consolas"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding Kind}" FontSize="11" Foreground="#64748B"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding ValueText}" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- Tab 3: 地址配置 -->
+                        <TabItem Header="地址配置（可编辑）">
+                            <Grid RowDefinitions="Auto,*,Auto" Margin="8">
+                                <Border Grid.Row="0" Classes="subcard" Padding="8,6" Margin="0,0,0,8">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Button Content="立即应用" Classes="primary" Command="{Binding ApplyTemplatesCommand}" Padding="12,4" FontSize="11"/>
+                                            <Button Content="保存配置" Classes="secondary" Command="{Binding SaveConfigCommand}" Padding="12,4" FontSize="11"/>
+                                            <TextBlock Text="未映射地址按模板与倍率自动换算；点位偏移即时同步到行为引擎" Classes="muted" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding ConfigPathText}" FontSize="10" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+
+                                <Grid Grid.Row="1" ColumnDefinitions="*,*">
+                                    <Border Grid.Column="0" Classes="subcard">
+                                        <Grid RowDefinitions="Auto,Auto,Auto,*">
+                                            <Grid Grid.Row="0" ColumnDefinitions="*,140" Margin="0,0,0,6">
+                                                <TextBlock Grid.Column="0" Text="{Binding Templates.Count, StringFormat='协议原生地址模板（{0} 个）'}" Classes="title" VerticalAlignment="Center"/>
+                                                <TextBox Grid.Column="1" Text="{Binding TemplateSearchText}" Watermark="筛选模板..." FontSize="10"/>
+                                            </Grid>
+                                            <Grid Grid.Row="1" ColumnDefinitions="140,*,56" Margin="0,0,0,3">
+                                                <TextBlock Grid.Column="0" Text="协议 key" Classes="th"/>
+                                                <TextBlock Grid.Column="1" Text="模板" Classes="th"/>
+                                                <TextBlock Grid.Column="2" Text="倍率" Classes="th"/>
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="3">
+                                                <ItemsControl ItemsSource="{Binding FilteredTemplates}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid ColumnDefinitions="140,*,56" Margin="0,2">
+                                                                <TextBlock Grid.Column="0" Text="{Binding Key}" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                                <TextBox Grid.Column="1" Text="{Binding Template}" FontSize="11" FontFamily="Consolas" Padding="4,2" Margin="2,0"/>
+                                                                <TextBox Grid.Column="2" Text="{Binding Scale}" FontSize="11" FontFamily="Consolas" Padding="4,2" Margin="2,0"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Grid.Column="1" Classes="subcard" Margin="8,0,0,0">
+                                        <Grid RowDefinitions="Auto,Auto,*">
+                                            <TextBlock Grid.Row="0" Text="点位偏移（内置 12 + 自定义）" Classes="title" Margin="0,0,0,6"/>
+                                            <Grid Grid.Row="1" ColumnDefinitions="132,68,*,28" Margin="0,0,0,3">
+                                                <TextBlock Grid.Column="0" Text="名称" Classes="th"/>
+                                                <TextBlock Grid.Column="1" Text="偏移" Classes="th"/>
+                                                <TextBlock Grid.Column="2" Text="说明" Classes="th"/>
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="2">
+                                                <ItemsControl ItemsSource="{Binding PointRows}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid ColumnDefinitions="132,68,*,28" Margin="0,2">
+                                                                <TextBox Grid.Column="0" Text="{Binding Name}" FontSize="11" Padding="4,2" Margin="2,0"/>
+                                                                <TextBox Grid.Column="1" Text="{Binding Offset}" FontSize="11" FontFamily="Consolas" Padding="4,2" Margin="2,0"/>
+                                                                <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="10" Foreground="#64748B" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                                                                <Button Grid.Column="3" Content="×" Classes="xs" Foreground="#DC2626"
+                                                                        IsVisible="{Binding IsCustom}"
+                                                                        Command="{Binding RemoveCommand}" CommandParameter="{Binding}"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+
+                                <Border Grid.Row="2" Classes="subcard" Padding="8,6" Margin="0,8,0,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="新增自定义点位" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"/>
+                                        <TextBox Text="{Binding NewPointName}" Width="130" Watermark="名称" FontSize="11"/>
+                                        <TextBox Text="{Binding NewPointOffset}" Width="86" Watermark="D3100" FontSize="11" FontFamily="Consolas"/>
+                                        <TextBox Text="{Binding NewPointNote}" Width="180" Watermark="备注" FontSize="11"/>
+                                        <Button Content="添加点位" Classes="secondary" Command="{Binding AddPointCommand}" Padding="10,4" FontSize="11"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- Tab 4: 脚本 -->
+                        <TabItem Header="脚本（可编辑）">
+                            <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+                                <Border Grid.Row="0" Classes="subcard" Padding="8,6" Margin="0,0,0,6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                            <Button Content="运行脚本" Classes="primary" Command="{Binding Script.RunCommand}" Padding="12,4" FontSize="11"/>
+                                            <Button Content="停止" Classes="danger" Command="{Binding Script.StopCommand}" Padding="10,4" FontSize="11"/>
+                                            <Button Content="重新载入" Classes="secondary" Command="{Binding Script.ReloadCommand}" Padding="10,4" FontSize="11"/>
+                                            <Button Content="保存脚本" Classes="secondary" Command="{Binding Script.SaveCommand}" Padding="10,4" FontSize="11"/>
+                                            <Button Content="载入示例" Classes="secondary" Command="{Binding Script.ExampleCommand}" Padding="10,4" FontSize="11"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border Background="#DCFCE7" CornerRadius="4" Padding="8,3">
+                                                <TextBlock Text="{Binding Script.StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="#15803D"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Script.LineText}" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <TextBlock Grid.Row="1" Text="{Binding Script.PathText}" FontSize="10" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                                <TextBox Grid.Row="2" Text="{Binding Script.Text}" AcceptsReturn="True" AcceptsTab="True"
+                                         FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalContentAlignment="Top"
+                                         Background="#F8FAFC" Padding="8"/>
+                                <TextBlock Grid.Row="3" Margin="0,6,0,0" FontSize="10" Foreground="#64748B" TextWrapping="Wrap"
+                                           Text="DSL 指令：WRITE / READ / SET / SLEEP / WAIT_UNTIL / LABEL / GOTO / IF..GOTO / LOG / TRIGGER / SCENARIO / FAULT / RESET / PUSH / DUMP / END · 运行时内置行为引擎自动暂停"/>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- Tab 5: Agent 活动 -->
+                        <TabItem Header="Agent 活动">
+                            <Grid RowDefinitions="Auto,*" Margin="8">
+                                <Border Grid.Row="0" Classes="subcard" Padding="8,6" Margin="0,0,0,8">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <CheckBox Content="跟随 Agent 操作" IsChecked="{Binding Agent.FollowEnabled}" FontSize="12" FontWeight="SemiBold"/>
+                                            <Border Background="#DCFCE7" CornerRadius="10" Padding="8,3" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Agent.StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="#15803D"/>
+                                            </Border>
+                                            <Button Content="清空列表" Classes="secondary" Command="{Binding Agent.ClearCommand}" Padding="10,3" FontSize="11"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Agent.FilePathText}" FontSize="10" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+
+                                <Grid Grid.Row="1" ColumnDefinitions="*,280">
+                                    <Border Grid.Column="0" Classes="subcard">
+                                        <Grid RowDefinitions="Auto,Auto,*">
+                                            <TextBlock Grid.Row="0" Text="实时操作流（MCP 独立进程写入，300ms 轮询增量）" Classes="title" Margin="0,0,0,6"/>
+                                            <Grid Grid.Row="1" ColumnDefinitions="78,136,68,*,80,58,48" Margin="4,0,4,4">
+                                                <TextBlock Grid.Column="0" Text="时间" Classes="th"/>
+                                                <TextBlock Grid.Column="1" Text="工具" Classes="th"/>
+                                                <TextBlock Grid.Column="2" Text="类别" Classes="th"/>
+                                                <TextBlock Grid.Column="3" Text="摘要" Classes="th"/>
+                                                <TextBlock Grid.Column="4" Text="地址" Classes="th"/>
+                                                <TextBlock Grid.Column="5" Text="值" Classes="th"/>
+                                                <TextBlock Grid.Column="6" Text="状态" Classes="th"/>
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="2">
+                                                <ItemsControl ItemsSource="{Binding Agent.Events}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="4,3" Margin="0,0,0,3">
+                                                                <Grid ColumnDefinitions="78,136,68,*,80,58,48">
+                                                                    <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                                    <Border Grid.Column="2" Background="{Binding KindBg}" CornerRadius="4" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding KindFg}"/>
+                                                                    </Border>
+                                                                    <TextBlock Grid.Column="3" Text="{Binding Summary}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
+                                                                    <TextBlock Grid.Column="4" Text="{Binding Address}" FontSize="10" FontFamily="Consolas" Foreground="#1D4ED8" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="5" Text="{Binding Value}" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                                    <Border Grid.Column="6" Background="{Binding SuccessBg}" CornerRadius="4" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding SuccessText}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding SuccessFg}"/>
+                                                                    </Border>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Grid.Column="1" Classes="subcard" Margin="8,0,0,0">
+                                        <Grid RowDefinitions="Auto,Auto,*">
+                                            <TextBlock Grid.Row="0" Text="最近写入" Classes="title" Margin="0,0,0,6"/>
+                                            <Grid Grid.Row="1" ColumnDefinitions="68,*,64,54" Margin="2,0,2,4">
+                                                <TextBlock Grid.Column="0" Text="时间" Classes="th"/>
+                                                <TextBlock Grid.Column="1" Text="工具" Classes="th"/>
+                                                <TextBlock Grid.Column="2" Text="地址" Classes="th"/>
+                                                <TextBlock Grid.Column="3" Text="值" Classes="th"/>
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="2">
+                                                <ItemsControl ItemsSource="{Binding Agent.RecentWrites}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="4,3" Margin="0,0,0,3">
+                                                                <Grid ColumnDefinitions="68,*,64,54">
+                                                                    <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding Tool}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="2" Text="{Binding Address}" FontSize="10" FontFamily="Consolas" Foreground="#1D4ED8" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="3" Text="{Binding Value}" FontSize="10" FontFamily="Consolas" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- Tab 6: 自由协议 / HSL 服务 -->
+                        <TabItem Header="自由协议 / HSL 服务">
+                            <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
+                                <!-- 服务选型与参数 -->
+                                <Border Grid.Row="0" Classes="subcard" Padding="8" Margin="0,0,0,6">
+                                    <Grid RowDefinitions="Auto,Auto,Auto">
+                                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock Text="服务类型" Classes="th" VerticalAlignment="Center"/>
+                                                <ComboBox ItemsSource="{Binding Comm.Services}" SelectedItem="{Binding Comm.SelectedService}" Width="240" FontSize="11">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Name}" FontSize="11"/>
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <TextBlock Text="端口" Classes="th" VerticalAlignment="Center"/>
+                                                <TextBox Text="{Binding Comm.Port}" Width="72" FontSize="11" FontFamily="Consolas"/>
+                                                <Button Content="启动服务" Classes="primary" Command="{Binding Comm.StartCommand}" Padding="10,4" FontSize="11"/>
+                                                <Button Content="停止" Classes="danger" Command="{Binding Comm.StopCommand}" Padding="10,4" FontSize="11"/>
+                                                <Button Content="保存配置" Classes="secondary" Command="{Binding SaveConfigCommand}" Padding="10,4" FontSize="11"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="1" Background="{Binding Comm.StatusBg}" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Comm.StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding Comm.StatusFg}"/>
+                                            </Border>
+                                        </Grid>
+
+                                        <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
+                                            <TextBlock Text="分帧" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <ComboBox ItemsSource="{Binding Comm.FramingModes}" SelectedItem="{Binding Comm.SelectedFraming}" Width="112" FontSize="11" Margin="0,0,10,4"/>
+                                            <TextBlock Text="编码" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <ComboBox ItemsSource="{Binding Comm.Encodings}" SelectedItem="{Binding Comm.SelectedEncoding}" Width="86" FontSize="11" Margin="0,0,10,4"/>
+                                            <TextBlock Text="自动应答" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <ComboBox ItemsSource="{Binding Comm.ReplyModes}" SelectedItem="{Binding Comm.SelectedReplyMode}" Width="96" FontSize="11" Margin="0,0,10,4"/>
+                                            <CheckBox Content="Hex应答" IsChecked="{Binding Comm.ReplyAsHex}" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,4"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding Comm.IsForwardMode}" Margin="0,0,0,4">
+                                                <TextBlock Text="转发目标" Classes="muted" VerticalAlignment="Center"/>
+                                                <TextBox Text="{Binding Comm.ForwardTargetIp}" Width="110" FontSize="11" FontFamily="Consolas"/>
+                                                <TextBox Text="{Binding Comm.ForwardTargetPort}" Width="62" FontSize="11" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+
+                                        <Grid Grid.Row="2" ColumnDefinitions="*,140">
+                                            <TextBox Grid.Column="0" Text="{Binding Comm.ReplyPayload}" Watermark="固定应答或规则（每行：匹配 => 回复；支持 {msg} / * 兜底 / HEX:01 02）"
+                                                     FontSize="11" FontFamily="Consolas" AcceptsReturn="True" Height="42" TextWrapping="Wrap"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Comm.ServiceDescription}" FontSize="10" Foreground="#64748B"
+                                                       TextWrapping="Wrap" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 报文流表头 -->
+                                <Grid Grid.Row="1" ColumnDefinitions="78,44,130,110,*,180" Margin="6,0,6,4">
+                                    <TextBlock Grid.Column="0" Text="时间" Classes="th"/>
+                                    <TextBlock Grid.Column="1" Text="方向" Classes="th"/>
+                                    <TextBlock Grid.Column="2" Text="对端" Classes="th"/>
+                                    <TextBlock Grid.Column="3" Text="通道 / Topic" Classes="th"/>
+                                    <TextBlock Grid.Column="4" Text="报文内容" Classes="th"/>
+                                    <TextBlock Grid.Column="5" Text="HEX 预览" Classes="th"/>
+                                </Grid>
+
+                                <!-- 实时收发报文流 -->
+                                <ScrollViewer Grid.Row="2">
+                                    <ItemsControl ItemsSource="{Binding Comm.Messages}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,0,3">
+                                                    <Grid ColumnDefinitions="78,44,130,110,*,180">
+                                                        <TextBlock Grid.Column="0" Text="{Binding TimeText}" FontSize="10" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                        <Border Grid.Column="1" Background="{Binding DirBg}" CornerRadius="4" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Direction}" FontSize="10" FontWeight="Bold" Foreground="{Binding DirFg}"/>
+                                                        </Border>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Peer}" FontSize="10" FontFamily="Consolas" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding Channel}" FontSize="10" FontFamily="Consolas" Foreground="#1D4ED8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding Text}" FontSize="11" FontFamily="Consolas" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding Hex}" FontSize="10" FontFamily="Consolas" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <!-- 主动推送 / 广播区 -->
+                                <Border Grid.Row="3" Classes="subcard" Padding="8,6" Margin="0,6,0,0">
+                                    <Grid ColumnDefinitions="130,*,Auto,Auto,Auto">
+                                        <TextBox Grid.Column="0" Text="{Binding Comm.SendChannel}" Watermark="{Binding Comm.ChannelLabel}" FontSize="11" FontFamily="Consolas" Margin="0,0,6,0"/>
+                                        <TextBox Grid.Column="1" Text="{Binding Comm.SendPayload}" Watermark="主动发送或广播内容（文本或十六进制）" FontSize="11" FontFamily="Consolas" Margin="0,0,6,0"/>
+                                        <CheckBox Grid.Column="2" Content="HEX" IsChecked="{Binding Comm.SendAsHex}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <Button Grid.Column="3" Content="发送 / 广播" Classes="primary" Command="{Binding Comm.SendCommand}" Padding="12,4" FontSize="11" Margin="0,0,6,0"/>
+                                        <Button Grid.Column="4" Content="清屏" Classes="secondary" Command="{Binding Comm.ClearMessagesCommand}" Padding="10,4" FontSize="11"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- Tab 7: 地址联动规则 -->
+                        <TabItem Header="地址联动规则">
+                            <Grid RowDefinitions="Auto,Auto,*" Margin="8">
+                                <Border Grid.Row="0" Classes="subcard" Padding="8" Margin="0,0,0,8">
+                                    <StackPanel Spacing="6">
+                                        <WrapPanel Orientation="Horizontal">
+                                            <TextBlock Text="监听" Classes="th" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <TextBox Text="{Binding Rules.WatchAddress}" Width="110" Watermark="D3010 / DB10.DBW100" FontSize="11" FontFamily="Consolas" Margin="0,0,8,4"/>
+                                            <ComboBox ItemsSource="{Binding Rules.Operators}" SelectedItem="{Binding Rules.SelectedOperator}" Width="88" FontSize="11" Margin="0,0,8,4"/>
+                                            <TextBlock Text="触发值" Classes="th" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <TextBox Text="{Binding Rules.TargetValueText}" Width="66" FontSize="11" FontFamily="Consolas" Margin="0,0,12,4"/>
+                                            <TextBlock Text="写入" Classes="th" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <TextBox Text="{Binding Rules.WriteAddress}" Width="110" Watermark="D3001 / DB10.DBW102" FontSize="11" FontFamily="Consolas" Margin="0,0,8,4"/>
+                                            <TextBlock Text="值" Classes="th" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <TextBox Text="{Binding Rules.WriteValueText}" Width="66" FontSize="11" FontFamily="Consolas" Margin="0,0,12,4"/>
+                                            <TextBlock Text="延时ms" Classes="th" VerticalAlignment="Center" Margin="0,0,4,4"/>
+                                            <TextBox Text="{Binding Rules.DelayMsText}" Width="60" FontSize="11" FontFamily="Consolas" Margin="0,0,8,4"/>
+                                        </WrapPanel>
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                <CheckBox Content="边沿触发（防重复刷写）" IsChecked="{Binding Rules.EdgeTriggered}" FontSize="11"/>
+                                                <CheckBox Content="单次触发后禁用" IsChecked="{Binding Rules.OneShot}" FontSize="11"/>
+                                                <TextBlock Text="后台 50ms 非阻塞轮询，不暂停心跳；支持随配置保存" Classes="muted" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                <Button Content="添加规则" Classes="primary" Command="{Binding Rules.AddCommand}" Padding="10,4" FontSize="11"/>
+                                                <Button Content="清空规则" Classes="secondary" Command="{Binding Rules.ClearCommand}" Padding="10,4" FontSize="11"/>
+                                                <Button Content="保存配置" Classes="secondary" Command="{Binding SaveConfigCommand}" Padding="10,4" FontSize="11"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <Grid Grid.Row="1" ColumnDefinitions="56,56,*,160,130,66,94,54" Margin="8,0,8,4">
+                                    <TextBlock Grid.Column="0" Text="ID" Classes="th"/>
+                                    <TextBlock Grid.Column="1" Text="启用" Classes="th"/>
+                                    <TextBlock Grid.Column="2" Text="触发条件" Classes="th"/>
+                                    <TextBlock Grid.Column="3" Text="写入动作" Classes="th"/>
+                                    <TextBlock Grid.Column="4" Text="模式" Classes="th"/>
+                                    <TextBlock Grid.Column="5" Text="次数" Classes="th"/>
+                                    <TextBlock Grid.Column="6" Text="最近触发" Classes="th"/>
+                                    <TextBlock Grid.Column="7" Text="操作" Classes="th"/>
+                                </Grid>
+
+                                <ScrollViewer Grid.Row="2">
+                                    <ItemsControl ItemsSource="{Binding Rules.Rows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,0,3">
+                                                    <Grid ColumnDefinitions="56,56,*,160,130,66,94,54">
+                                                        <TextBlock Grid.Column="0" Text="{Binding Id}" FontSize="11" FontWeight="SemiBold" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                        <CheckBox Grid.Column="1" IsChecked="{Binding Enabled}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding ConditionText}" FontSize="11" FontFamily="Consolas" Foreground="#0F172A" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding ActionText}" FontSize="11" FontFamily="Consolas" Foreground="#1D4ED8" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding MetaText}" FontSize="10" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding TriggerCount}" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="6" Text="{Binding LastTriggeredText}" FontSize="10" FontFamily="Consolas" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                        <Button Grid.Column="7" Content="删除" Classes="xs" Foreground="#DC2626"
+                                                                Command="{Binding $parent[ItemsControl].DataContext.Rules.RemoveCommand}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
+
+                    </TabControl>
+                </Border>
+
+                <!-- 4. 运行日志 -->
+                <Border Grid.Row="3" Classes="card" Padding="10">
                     <Grid RowDefinitions="Auto,*">
-                        <TextBlock Grid.Row="0" Text="运行日志（最新在最上）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                        <ListBox Grid.Row="1" ItemsSource="{Binding Logs}" FontFamily="Consolas" FontSize="11"
-                                 Background="Transparent" BorderThickness="0" Padding="0"/>
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="运行日志（最新在最上）" Classes="title" VerticalAlignment="Center"/>
+                                <Border Background="#F1F5F9" CornerRadius="10" Padding="7,2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding LogCountText}" FontSize="10" Foreground="#475569"/>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="筛选" Classes="muted" VerticalAlignment="Center"/>
+                                <ComboBox ItemsSource="{Binding LogCategories}" SelectedItem="{Binding SelectedLogCategory}" Width="96" FontSize="11"/>
+                                <Button Content="清空" Classes="xs" Command="{Binding ClearLogCommand}"/>
+                            </StackPanel>
+                        </Grid>
+                        <ListBox Grid.Row="1" ItemsSource="{Binding FilteredLogs}" FontFamily="Consolas" FontSize="11"
+                                 Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="4"/>
                     </Grid>
                 </Border>
             </Grid>
         </Grid>
 
-        <TextBlock Grid.Row="2" Text="{Binding FooterText}" FontSize="11" Foreground="#666666" Margin="2,8,0,0"/>
+        <!-- 底栏 -->
+        <Border Grid.Row="2" Padding="4,8,4,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="{Binding FooterText}" FontSize="11" Foreground="#475569"/>
+                <TextBlock Grid.Column="1" Text="{Binding ConfigPathText}" FontSize="10" Foreground="#94A3B8" FontFamily="Consolas"/>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

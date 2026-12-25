@@ -87,6 +87,22 @@ public sealed class DeviceAddressSpace
 
     public IReadOnlyCollection<string> Areas => _areas.Keys;
 
+    public IReadOnlyDictionary<string, int> AreaSizes
+    {
+        get
+        {
+            lock (_gate) return _areas.ToDictionary(kv => kv.Key, kv => kv.Value.Length, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            foreach (var words in _areas.Values) Array.Clear(words);
+        }
+    }
+
     private ushort[] GetArea(string area)
     {
         lock (_gate)
@@ -97,6 +113,35 @@ public sealed class DeviceAddressSpace
                 _areas[area] = words;
             }
             return words;
+        }
+    }
+
+    public void EnsureArea(string area, int minWords = 4096)
+    {
+        lock (_gate)
+        {
+            if (!_areas.TryGetValue(area, out var words))
+            {
+                _areas[area] = new ushort[Math.Max(minWords, 16)];
+                return;
+            }
+            if (words.Length < minWords)
+            {
+                var grown = new ushort[minWords];
+                Array.Copy(words, grown, words.Length);
+                _areas[area] = grown;
+            }
+        }
+    }
+
+    public void ResetAreas(Dictionary<string, int> areas)
+    {
+        lock (_gate)
+        {
+            _areas.Clear();
+            foreach (var (area, words) in areas)
+                _areas[area] = new ushort[Math.Max(words, 16)];
+            if (_areas.Count == 0) _areas["DM"] = new ushort[_defaultWords];
         }
     }
 
@@ -182,6 +227,27 @@ public sealed class DeviceAddressSpace
         }
     }
 
+    /// <summary>STRING 读取：与 WriteString 对称。</summary>
+    public string ReadString(string area, int offset, int charCount, bool utf16 = false)
+    {
+        if (utf16)
+        {
+            var chars = new char[charCount];
+            for (var i = 0; i < charCount; i++)
+                chars[i] = (char)ReadWord(area, offset + i);
+            return new string(chars).TrimEnd('\0');
+        }
+        var wordCount = charCount / 2 + charCount % 2;
+        var bytes = new byte[wordCount * 2];
+        for (var i = 0; i < wordCount; i++)
+        {
+            var word = ReadWord(area, offset + i);
+            bytes[i * 2] = (byte)(word & 0xFF);
+            bytes[i * 2 + 1] = (byte)(word >> 8);
+        }
+        return Encoding.ASCII.GetString(bytes, 0, Math.Min(charCount, bytes.Length)).TrimEnd('\0');
+    }
+
     public byte[] ReadBytes(PlcAddress address)
     {
         var count = Math.Max(1, address.Length);
@@ -265,11 +331,26 @@ public sealed class PlcDevice
         PushToAdapter(address);
     }
 
+    /// <summary>计算按字偏移后的原生地址（供多工位 FlushRange 等使用）。</summary>
+    public string NativeAddressWithWordShift(PlcAddress address, int wordShift)
+    {
+        var raw = NativeAddress(address);
+        if (wordShift == 0) return raw;
+        var nativeDelta = wordShift * (Adapter?.LengthUnit == ReadLengthUnit.Byte ? 2 : Math.Max(1, AddressScale));
+        return Regex.Replace(raw, @"\d+$", m =>
+            (int.Parse(m.Value, CultureInfo.InvariantCulture) + nativeDelta).ToString(CultureInfo.InvariantCulture));
+    }
+
     /// <summary>只把本设备这一条地址写到自己的协议数据池，不再广播到其它设备。</summary>
     private void PushToAdapter(PlcAddress address)
     {
         var adapter = Adapter;
         if (adapter is null || !adapter.IsStarted) return;
+        if (address.Kind == PlcAreaKind.Bit)
+        {
+            var bitValue = Space.ReadBit(address.Area, address.Offset, Math.Max(0, address.Bit));
+            if (adapter.WriteBool(NativeAddress(address), bitValue).Ok) return;
+        }
         var bytes = Space.ReadBytes(new PlcAddress
         {
             Area = address.Area,
@@ -285,6 +366,15 @@ public sealed class PlcDevice
         var adapter = Adapter;
         if (adapter is null || !adapter.IsStarted) return;
         var address = Resolve(pointOrAddress);
+        if (address.Kind == PlcAreaKind.Bit)
+        {
+            var br = adapter.ReadBool(NativeAddress(address));
+            if (br.Ok)
+            {
+                Space.WriteBit(address.Area, address.Offset, Math.Max(0, address.Bit), br.Value);
+                return;
+            }
+        }
         var result = adapter.ReadRaw(NativeAddress(address), adapter.LengthForWords(1));
         if (!result.Ok || result.Value is not { Length: >= 2 }) return;
         var bytes = result.Value;
@@ -293,6 +383,184 @@ public sealed class PlcDevice
             : (ushort)((bytes[1] << 8) | bytes[0]);
         Space.WriteWord(address.Area, address.Offset, word);
     }
+
+    /// <summary>按指定数据类型读取当前 PLC 点位或原生地址（bool/uint16/int16/uint32/int32/float/string）。</summary>
+    public object ReadTyped(string pointOrAddress, string dataType, int length = 16)
+    {
+        var address = Resolve(pointOrAddress);
+        var kind = (dataType ?? "uint16").Trim().ToLowerInvariant();
+        var adapter = Adapter;
+
+        if (kind == "bool")
+        {
+            if (address.Kind == PlcAreaKind.Bit)
+            {
+                PullFromAdapter(pointOrAddress);
+                return Space.ReadBit(address.Area, address.Offset, Math.Max(0, address.Bit));
+            }
+            if (adapter is { IsStarted: true })
+            {
+                var br = adapter.ReadBool(NativeAddress(address));
+                if (br.Ok) return br.Value;
+            }
+            PullFromAdapter(pointOrAddress);
+            return Space.ReadWord(address.Area, address.Offset) != 0;
+        }
+
+        if (kind == "string")
+        {
+            var byteLen = Math.Clamp(length, 1, 128);
+            var wordCount = (byteLen + 1) / 2;
+            byte[] rawBytes;
+            if (adapter is { IsStarted: true })
+            {
+                var reqLen = adapter.LengthUnit == ReadLengthUnit.Byte ? (ushort)byteLen : (ushort)wordCount;
+                var rr = adapter.ReadRaw(NativeAddress(address), reqLen);
+                if (rr.Ok && rr.Value is { Length: > 0 } data)
+                {
+                    var padded = data.Length % 2 == 0 ? data : data.Concat(new byte[] { 0 }).ToArray();
+                    Space.WriteBytes(address with { Length = padded.Length / 2 }, padded);
+                    rawBytes = data;
+                }
+                else
+                {
+                    rawBytes = Space.ReadBytes(address with { Length = wordCount });
+                }
+            }
+            else
+            {
+                rawBytes = Space.ReadBytes(address with { Length = wordCount });
+            }
+            return Encoding.ASCII.GetString(rawBytes, 0, Math.Min(byteLen, rawBytes.Length)).TrimEnd('\0');
+        }
+
+        var words = kind is "uint32" or "int32" or "float" ? 2 : 1;
+        if (adapter is { IsStarted: true })
+        {
+            var rr = adapter.ReadRaw(NativeAddress(address), adapter.LengthForWords(words));
+            if (rr.Ok && rr.Value is { Length: >= 2 } data && data.Length >= words * 2)
+                Space.WriteBytes(address with { Length = words }, data);
+        }
+
+        return kind switch
+        {
+            "uint16" or "word" or "ushort" => Space.ReadWord(address.Area, address.Offset),
+            "int16" or "short" => unchecked((short)Space.ReadWord(address.Area, address.Offset)),
+            "uint32" or "dword" or "uint" => Space.ReadDWord(address.Area, address.Offset),
+            "int32" or "int" => unchecked((int)Space.ReadDWord(address.Area, address.Offset)),
+            "float" or "real" => Space.ReadReal(address.Area, address.Offset),
+            _ => throw new ArgumentException($"不支持的数据类型：{dataType}（支持 uint16/int16/uint32/int32/float/bool/string）")
+        };
+    }
+
+    /// <summary>按指定数据类型写入当前 PLC 点位或原生地址，并同步推送至在线协议数据池。</summary>
+    public object WriteTyped(string pointOrAddress, string dataType, string valueText, int length = 16)
+    {
+        var address = Resolve(pointOrAddress);
+        var kind = (dataType ?? "uint16").Trim().ToLowerInvariant();
+        var adapter = Adapter;
+        var text = (valueText ?? "").Trim();
+
+        if (kind == "bool")
+        {
+            var flag = text.Equals("true", StringComparison.OrdinalIgnoreCase)
+                       || text == "1"
+                       || text.Equals("on", StringComparison.OrdinalIgnoreCase);
+            if (address.Kind == PlcAreaKind.Bit)
+                Space.WriteBit(address.Area, address.Offset, Math.Max(0, address.Bit), flag);
+            else
+                Space.WriteWord(address.Area, address.Offset, flag ? (ushort)1 : (ushort)0);
+
+            if (adapter is { IsStarted: true })
+            {
+                if (!adapter.WriteBool(NativeAddress(address), flag).Ok)
+                    PushToAdapter(address);
+            }
+            return flag;
+        }
+
+        if (kind == "string")
+        {
+            var byteLen = Math.Clamp(Math.Max(length, Encoding.ASCII.GetByteCount(text)), 1, 128);
+            var paddedLen = byteLen % 2 == 0 ? byteLen : byteLen + 1;
+            var rawBytes = new byte[paddedLen];
+            var src = Encoding.ASCII.GetBytes(text);
+            Array.Copy(src, rawBytes, Math.Min(src.Length, paddedLen));
+            Space.WriteBytes(address with { Length = paddedLen / 2 }, rawBytes);
+            if (adapter is { IsStarted: true })
+                adapter.WriteRaw(NativeAddress(address), rawBytes);
+            return text;
+        }
+
+        object written;
+        int words;
+        switch (kind)
+        {
+            case "uint16" or "word" or "ushort":
+            {
+                var v = ParseUInt64(text);
+                if (v > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(valueText), "uint16 范围为 0-65535");
+                var u16 = (ushort)v;
+                Space.WriteWord(address.Area, address.Offset, u16);
+                written = u16;
+                words = 1;
+                break;
+            }
+            case "int16" or "short":
+            {
+                var s16 = checked((short)ParseInt64(text));
+                Space.WriteWord(address.Area, address.Offset, unchecked((ushort)s16));
+                written = s16;
+                words = 1;
+                break;
+            }
+            case "uint32" or "dword" or "uint":
+            {
+                var v = ParseUInt64(text);
+                if (v > uint.MaxValue) throw new ArgumentOutOfRangeException(nameof(valueText), "uint32 越界");
+                var u32 = (uint)v;
+                Space.WriteDWord(address.Area, address.Offset, u32);
+                written = u32;
+                words = 2;
+                break;
+            }
+            case "int32" or "int":
+            {
+                var i32 = checked((int)ParseInt64(text));
+                Space.WriteDWord(address.Area, address.Offset, unchecked((uint)i32));
+                written = i32;
+                words = 2;
+                break;
+            }
+            case "float" or "real":
+            {
+                var f32 = float.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+                Space.WriteReal(address.Area, address.Offset, f32);
+                written = f32;
+                words = 2;
+                break;
+            }
+            default:
+                throw new ArgumentException($"不支持的数据类型：{dataType}（支持 uint16/int16/uint32/int32/float/bool/string）");
+        }
+
+        if (adapter is { IsStarted: true })
+        {
+            var bytes = Space.ReadBytes(address with { Length = words });
+            adapter.WriteRaw(NativeAddress(address), bytes);
+        }
+        return written;
+    }
+
+    private static ulong ParseUInt64(string text) =>
+        text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? ulong.Parse(text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+            : ulong.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+
+    private static long ParseInt64(string text) =>
+        text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? Convert.ToInt64(text[2..], 16)
+            : long.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
 
     /// <summary>只读写已映射的逻辑点位；缺失点位返回 0 / 忽略写入，行为引擎用它避免伪造地址。</summary>
     public ushort ReadPoint(string name) => PointMap.ContainsKey(name) ? ReadWord(name) : (ushort)0;
@@ -359,7 +627,7 @@ public sealed class PlcDevice
                 bytes[i * 2 + 1] = (byte)(word >> 8);
             }
         }
-        adapter.WriteRaw(NativeAddress(address), bytes);
+        adapter.WriteRaw(NativeAddressWithWordShift(address, slot * 25), bytes);
     }
 
     /// <summary>STRING[49]：每元素 25 个 UTF-16 字，字内小端 CDAB。</summary>
@@ -377,6 +645,12 @@ public sealed class PlcDevice
             Space.WriteWord(address.Area, address.Offset + slot * 25 + i, (ushort)((low << 8) | high));
         }
         FlushRange(pointName, 25, slot);
+    }
+
+    public void Clear()
+    {
+        Space.Clear();
+        foreach (var address in PointMap.Values) PushToAdapter(address);
     }
 
     public IReadOnlyList<KeyValuePair<string, PlcAddress>> Points => PointMap.ToList();

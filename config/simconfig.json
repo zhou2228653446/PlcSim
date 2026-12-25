@@ -20,6 +20,18 @@
     "siemens-s7": [],
     "melsec-mc": []
   },
+  "Comm": {
+    "Key": "tcp-free",
+    "Port": 8000,
+    "Framing": "NewLine",
+    "EncodingName": "UTF-8",
+    "ReplyMode": "Rules",
+    "ReplyPayload": "PING => PONG\n* => OK:{msg}",
+    "ReplyAsHex": false,
+    "ForwardTargetIp": "127.0.0.1",
+    "ForwardTargetPort": 9600,
+    "RootDirectory": ""
+  },
   "Device": {
     "Protocol": "omron-fins-tcp",
     "Port": 9600,

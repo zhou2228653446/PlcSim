@@ -162,7 +162,7 @@ public static class ProtocolCatalog
         var types = assembly.GetTypes()
             .Where(t => t.IsPublic && !t.IsAbstract && !t.IsGenericType
                         && typeof(DeviceServer).IsAssignableFrom(t)
-                        && t.GetConstructor(Type.EmptyTypes) is not null)
+                        && HasZeroOrDefaultCtor(t))
             .Where(HasDataPoolReadWrite)
             .Where(t => !Excluded.Contains(t.Name))
             .OrderBy(t => t.FullName)
@@ -193,6 +193,19 @@ public static class ProtocolCatalog
             result.Add(definition);
         }
         return result;
+    }
+
+    private static bool HasZeroOrDefaultCtor(Type type) =>
+        type.GetConstructors().Any(c => c.GetParameters().All(p => p.HasDefaultValue));
+
+    internal static object CreateWithDefaultCtor(Type type)
+    {
+        var ctor = type.GetConstructors()
+            .Where(c => c.GetParameters().All(p => p.HasDefaultValue))
+            .OrderBy(c => c.GetParameters().Length)
+            .First();
+        var args = ctor.GetParameters().Select(p => p.DefaultValue).ToArray();
+        return ctor.Invoke(args);
     }
 
     private static bool HasDataPoolReadWrite(Type type)

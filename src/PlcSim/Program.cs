@@ -8,14 +8,26 @@ var adapters = new List<IPlcAdapter>();
 if (args.Contains("--list"))
 {
     var all = AdapterFactory.All;
-    Console.WriteLine($"HSL 12.9.1 虚拟设备服务端：共 {all.Count} 个（4 个强类型适配器 + {all.Count - 4} 个自动发现）");
+    Console.WriteLine($"HSL 12.9.1 虚拟设备服务端（寄存器/点位型）：共 {all.Count} 个（4 个强类型适配器 + {all.Count - 4} 个自动发现）");
     Console.WriteLine($"{"key",-34}{"分类",-12}{"名称",-30}{"默认端口",-10}{"地址示例",-14}{"客户端",-8}备注");
     foreach (var d in all)
         Console.WriteLine($"  {d.Key,-32} {d.Category,-12} {d.Name,-30} {d.DefaultPort,-10} {d.AddressExample,-14} {(d.HasClient ? "有" : "无"),-8} {d.Note}");
+
+    Console.WriteLine();
+    Console.WriteLine($"HSL 自由协议与通信/IoT/专用服务端（内置托管）：共 {CommServiceCatalog.All.Count} 个");
+    Console.WriteLine($"{"key",-20}{"分类",-14}{"名称",-32}{"默认端口",-10}{"HSL 类"}");
+    foreach (var c in CommServiceCatalog.All)
+        Console.WriteLine($"  {c.Key,-18} {c.Category,-14} {c.Name,-32} {c.DefaultPort,-10} {c.HslTypeName}");
+
+    Console.WriteLine();
+    Console.WriteLine($"HSL 程序集扫描到的全部非 DeviceServer 服务端类：共 {CommServiceCatalog.AllHslNetworkServers.Count} 个");
+    foreach (var s in CommServiceCatalog.AllHslNetworkServers)
+        Console.WriteLine($"  {s.Name,-30} ({s.BaseType}) -> {s.FullName}");
     return 0;
 }
 
 if (args.Contains("--selftest-all")) return SelfTestAll();
+if (args.Contains("--selftest-comm")) return SelfTestComm();
 
 foreach (var (key, options) in config.Protocols)
 {
@@ -331,4 +343,292 @@ static int SelfTestAll()
         || text.Contains("无可用 TCP 客户端") || text.Contains("Time out")
         || text.Contains("引用的特定项") || text.Contains("PipeSerialPort");
     return 0;
+}
+
+int SelfTestComm()
+{
+    Console.WriteLine("HSL 自由协议与通信/IoT/Web 服务端端到端自检（隔离端口 34001+）：");
+    using var host = new CommServiceHost();
+    var passed = 0;
+    var failed = 0;
+
+    void Check(string name, Func<bool> test)
+    {
+        try
+        {
+            if (test()) { passed++; Console.WriteLine($"  PASS  {name}"); }
+            else { failed++; Console.WriteLine($"  FAIL  {name}"); }
+        }
+        catch (Exception ex) { failed++; Console.WriteLine($"  FAIL  {name}: {ex.GetType().Name} {ex.Message}"); }
+    }
+
+    // 1. TCP 自由协议（规则应答 + 主动推送）
+    Check("tcp-free 规则自动应答 + 主动下发", () =>
+    {
+        var r = host.Start(new CommStartOptions
+        {
+            Key = "tcp-free",
+            Port = 34001,
+            Framing = CommFramingMode.NewLine,
+            ReplyMode = CommReplyMode.Rules,
+            ReplyPayload = "PING => PONG\n* => ACK:{msg}"
+        });
+        if (!r.Ok) return false;
+        using var client = new System.Net.Sockets.TcpClient("127.0.0.1", 34001);
+        client.ReceiveTimeout = 2000;
+        var stream = client.GetStream();
+        var req = System.Text.Encoding.UTF8.GetBytes("PING\n");
+        stream.Write(req, 0, req.Length);
+        var buf = new byte[256];
+        var n = stream.Read(buf, 0, buf.Length);
+        var resp = System.Text.Encoding.UTF8.GetString(buf, 0, n);
+        var push = host.Send("PUSH_TEST");
+        var n2 = stream.Read(buf, 0, buf.Length);
+        var pushed = System.Text.Encoding.UTF8.GetString(buf, 0, n2);
+        host.Stop();
+        return resp == "PONG" && push.Ok && pushed == "PUSH_TEST";
+    });
+
+    // 2. NetSimplifyServer 同步问答
+    Check("hsl-simplify NetSimplifyClient 同步问答", () =>
+    {
+        var r = host.Start(new CommStartOptions
+        {
+            Key = "hsl-simplify",
+            Port = 34002,
+            ReplyMode = CommReplyMode.Fixed,
+            ReplyPayload = "HSL_OK:{msg}"
+        });
+        if (!r.Ok) return false;
+        var client = new HslCommunication.Enthernet.NetSimplifyClient("127.0.0.1", 34002);
+        var conn = client.ConnectServer();
+        var read = client.ReadFromServer(10, "HELLO");
+        client.ConnectClose();
+        host.Stop();
+        return conn.IsSuccess && read.IsSuccess && read.Content == "HSL_OK:HELLO";
+    });
+
+    // 3. MQTT Broker
+    Check("mqtt-broker MqttClient 发布/回执", () =>
+    {
+        var r = host.Start(new CommStartOptions
+        {
+            Key = "mqtt-broker",
+            Port = 34003,
+            ReplyMode = CommReplyMode.Echo
+        });
+        if (!r.Ok) return false;
+        var client = new HslCommunication.MQTT.MqttClient(new HslCommunication.MQTT.MqttConnectionOptions
+        {
+            IpAddress = "127.0.0.1",
+            Port = 34003,
+            ClientId = "selftest-mqtt"
+        });
+        var conn = client.ConnectServer();
+        var pub = client.PublishMessage(new HslCommunication.MQTT.MqttApplicationMessage
+        {
+            Topic = "test/topic",
+            Payload = System.Text.Encoding.UTF8.GetBytes("MQTT_HELLO")
+        });
+        Thread.Sleep(100);
+        client.ConnectClose();
+        var ok = conn.IsSuccess && pub.IsSuccess && host.RecentMessages.Any(m => m.Direction == "RX" && m.Channel == "test/topic" && m.Text == "MQTT_HELLO");
+        host.Stop();
+        return ok;
+    });
+
+    // 4. WebSocket
+    Check("websocket WebSocketClient 收发", () =>
+    {
+        var r = host.Start(new CommStartOptions
+        {
+            Key = "websocket",
+            Port = 34004,
+            ReplyMode = CommReplyMode.Echo
+        });
+        if (!r.Ok) return false;
+        var received = "";
+        var ws = new HslCommunication.WebSocket.WebSocketClient("127.0.0.1", 34004);
+        ws.OnClientApplicationMessageReceive += msg => received = System.Text.Encoding.UTF8.GetString(msg.Payload ?? Array.Empty<byte>());
+        var conn = ws.ConnectServer();
+        ws.SendServer(true, "WS_PING");
+        Thread.Sleep(150);
+        ws.ConnectClose();
+        host.Stop();
+        return conn.IsSuccess && received == "WS_PING";
+    });
+
+    // 5. HTTP Server
+    Check("http-server HttpClient 请求响应", () =>
+    {
+        var r = host.Start(new CommStartOptions
+        {
+            Key = "http-server",
+            Port = 34005,
+            ReplyMode = CommReplyMode.Fixed,
+            ReplyPayload = "{\"status\":\"ok\",\"echo\":\"{msg}\"}"
+        });
+        if (!r.Ok) return false;
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var body = http.PostAsync("http://127.0.0.1:34005/api/ping",
+            new System.Net.Http.StringContent("PING_HTTP")).GetAwaiter().GetResult().Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        host.Stop();
+        return body.Contains("\"status\":\"ok\"") && body.Contains("PING_HTTP");
+    });
+
+    // 6. UDP 自由协议
+    Check("udp-free UdpClient 收发 Echo", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "udp-free", Port = 34006, ReplyMode = CommReplyMode.Echo });
+        if (!r.Ok) return false;
+        using var udp = new System.Net.Sockets.UdpClient();
+        udp.Client.ReceiveTimeout = 2000;
+        var req = System.Text.Encoding.UTF8.GetBytes("UDP_PING");
+        udp.Send(req, req.Length, "127.0.0.1", 34006);
+        var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+        var resp = udp.Receive(ref ep);
+        host.Stop();
+        return System.Text.Encoding.UTF8.GetString(resp) == "UDP_PING";
+    });
+
+    // 7. HSL NetUdpServer
+    Check("hsl-udp NetUdpClient 问答", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "hsl-udp", Port = 34007, ReplyMode = CommReplyMode.Fixed, ReplyPayload = "UDP_OK:{msg}" });
+        if (!r.Ok) return false;
+        var client = new HslCommunication.Enthernet.NetUdpClient("127.0.0.1", 34007);
+        var res = client.ReadFromServer(5, "TEST");
+        host.Stop();
+        return res.IsSuccess && res.Content == "UDP_OK:TEST";
+    });
+
+    // 8. HSL NetComplexServer
+    Check("hsl-complex NetComplexClient 异步收发", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "hsl-complex", Port = 34008, ReplyMode = CommReplyMode.Echo });
+        if (!r.Ok) return false;
+        var received = "";
+        var client = new HslCommunication.Enthernet.NetComplexClient
+        {
+            EndPointServer = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 34008),
+            ClientAlias = "unit-test"
+        };
+        client.AcceptString += (_, _, s) => received = s;
+        client.ClientStart();
+        Thread.Sleep(250);
+        client.Send(1, "COMPLEX_HI");
+        Thread.Sleep(200);
+        client.ClientClose();
+        host.Stop();
+        return received == "COMPLEX_HI";
+    });
+
+    // 9. HSL NetPushServer
+    Check("hsl-push NetPushClient 订阅推送", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "hsl-push", Port = 34009 });
+        if (!r.Ok) return false;
+        var received = "";
+        var client = new HslCommunication.Enthernet.NetPushClient("127.0.0.1", 34009, "A");
+        var reg = client.CreatePush((_, msg) => received = msg);
+        Thread.Sleep(100);
+        var pushed = host.Send("PUSH_VAL", "A");
+        Thread.Sleep(200);
+        client.ClosePush();
+        host.Stop();
+        return reg.IsSuccess && pushed.Ok && received == "PUSH_VAL";
+    });
+
+    // 10. FTP Server
+    Check("ftp-server FtpClient 列目录", () =>
+    {
+        var ftpDir = Path.Combine(Path.GetTempPath(), "plcsim-ftp-test");
+        Directory.CreateDirectory(ftpDir);
+        File.WriteAllText(Path.Combine(ftpDir, "hello.txt"), "ftp-ok");
+        var r = host.Start(new CommStartOptions { Key = "ftp-server", Port = 34010, RootDirectory = ftpDir });
+        if (!r.Ok) return false;
+        var ftp = new HslCommunication.Enthernet.Ftp.FtpClient { IpAddress = "127.0.0.1", Port = 34010 };
+        var list = ftp.ListFiles("/");
+        host.Stop();
+        try { Directory.Delete(ftpDir, true); } catch { }
+        return list.IsSuccess && list.Content.Any(f => f.Name == "hello.txt");
+    });
+
+    // 11. TCP Forward 端口转发与抓包
+    Check("tcp-forward 透明转发与双向抓包", () =>
+    {
+        using var backend = new CommServiceHost();
+        if (!backend.Start(new CommStartOptions { Key = "tcp-free", Port = 34019, Framing = CommFramingMode.NewLine, ReplyMode = CommReplyMode.Echo }).Ok)
+            return false;
+        var r = host.Start(new CommStartOptions { Key = "tcp-forward", Port = 34011, ForwardTargetIp = "127.0.0.1", ForwardTargetPort = 34019 });
+        if (!r.Ok) return false;
+        using var tcp = new System.Net.Sockets.TcpClient("127.0.0.1", 34011);
+        tcp.ReceiveTimeout = 2000;
+        var stream = tcp.GetStream();
+        var req = System.Text.Encoding.UTF8.GetBytes("FWD_TEST\n");
+        stream.Write(req, 0, req.Length);
+        var buf = new byte[128];
+        var n = stream.Read(buf, 0, buf.Length);
+        var echoed = System.Text.Encoding.UTF8.GetString(buf, 0, n);
+        Thread.Sleep(100);
+        var captured = host.RecentMessages.Any(m => m.Direction == "RX" && m.Text.Contains("FWD_TEST"));
+        host.Stop();
+        backend.Stop();
+        return echoed.Contains("FWD_TEST") && captured;
+    });
+
+    // 12. Sick 扫码枪服务端
+    Check("sick-icr 条码接收与报文记录", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "sick-icr", Port = 34012 });
+        if (!r.Ok) return false;
+        using var tcp = new System.Net.Sockets.TcpClient("127.0.0.1", 34012);
+        var frame = System.Text.Encoding.ASCII.GetBytes("\x02" + "SN987654" + "\x03");
+        tcp.GetStream().Write(frame, 0, frame.Length);
+        Thread.Sleep(150);
+        var ok = host.RecentMessages.Any(m => m.Direction == "RX" && m.Text.Contains("SN987654"));
+        host.Stop();
+        return ok;
+    });
+
+    // 13. Toledo 托利多电子秤服务端
+    Check("toledo-scale 启动与连接监听", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "toledo-scale", Port = 34013 });
+        if (!r.Ok) return false;
+        using var tcp = new System.Net.Sockets.TcpClient("127.0.0.1", 34013);
+        var ok = tcp.Connected && host.IsRunning;
+        host.Stop();
+        return ok;
+    });
+
+    // 14. Atlas OpenProtocol 拧紧枪服务端
+    Check("open-protocol 启动与发布 MID", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "open-protocol", Port = 34014 });
+        if (!r.Ok) return false;
+        var client = new HslCommunication.Profinet.OpenProtocol.OpenProtocolNet("127.0.0.1", 34014);
+        var conn = client.ConnectServer();
+        var vin = host.Send("VIN12345678901234", "VIN");
+        var pub = host.Send("OK", "61");
+        client.ConnectClose();
+        host.Stop();
+        return conn.IsSuccess && vin.Ok && pub.Ok;
+    });
+
+    // 15. SECS/GEM HSMS 半导体服务端
+    Check("secs-hsms SecsHsms 客户端 S1F1->S1F2", () =>
+    {
+        var r = host.Start(new CommStartOptions { Key = "secs-hsms", Port = 34015, ReplyMode = CommReplyMode.Fixed, ReplyPayload = "SECS_ACK" });
+        if (!r.Ok) return false;
+        var client = new HslCommunication.Secs.SecsHsms("127.0.0.1", 34015);
+        var conn = client.ConnectServer();
+        var resp = client.ReadSecsMessage(1, 1, new HslCommunication.Secs.Types.SecsValue("ARE_YOU_THERE"), true);
+        client.ConnectClose();
+        host.Stop();
+        return conn.IsSuccess && resp.IsSuccess && resp.Content.FunctionNo == 2;
+    });
+
+    Console.WriteLine($"自由协议与通信服务自检：通过 {passed}，失败 {failed}");
+    return failed == 0 ? 0 : 1;
 }

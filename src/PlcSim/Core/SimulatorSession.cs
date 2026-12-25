@@ -61,6 +61,8 @@ public sealed class SimulatorSession : IDisposable
     public event Action<string>? Log;
 
     public SimConfig Config { get; }
+    public CommServiceHost Comm { get; } = new();
+    public PlcRuleEngine Rules { get; }
     public IReadOnlyList<ProtocolRow> Rows => _rows;
     public IReadOnlyList<IPlcAdapter> Adapters => _adapters;
     public PlcDevice? Device => _device;
@@ -71,6 +73,8 @@ public sealed class SimulatorSession : IDisposable
     public SimulatorSession(SimConfig config)
     {
         Config = config;
+        Rules = new PlcRuleEngine(this);
+        Rules.Log += msg => Log?.Invoke(msg);
         foreach (var def in AdapterFactory.All)
         {
             config.Protocols.TryGetValue(def.Key, out var opt);
@@ -85,7 +89,9 @@ public sealed class SimulatorSession : IDisposable
                 Enabled = opt?.Enabled ?? false
             });
         }
+        Comm.Log += msg => Emit(msg);
         BuildDevice();
+        Rules.LoadConfigs(Config.Rules);
     }
 
     /// <summary>
@@ -150,6 +156,20 @@ public sealed class SimulatorSession : IDisposable
         device.WriteWord(pointOrAddress, value);
     }
 
+    /// <summary>按指定数据类型读当前 PLC 点位或原生地址。</summary>
+    public object DeviceReadTyped(string? deviceKey, string pointOrAddress, string dataType, int length = 16)
+    {
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"当前 PLC 为 {_device?.Key ?? "无"}，收到未知设备 {deviceKey}");
+        return device.ReadTyped(pointOrAddress, dataType, length);
+    }
+
+    /// <summary>按指定数据类型写当前 PLC 点位或原生地址。</summary>
+    public object DeviceWriteTyped(string? deviceKey, string pointOrAddress, string dataType, string valueText, int length = 16)
+    {
+        var device = GetDevice(deviceKey) ?? throw new InvalidOperationException($"当前 PLC 为 {_device?.Key ?? "无"}，收到未知设备 {deviceKey}");
+        return device.WriteTyped(pointOrAddress, dataType, valueText, length);
+    }
+
     public string DevicesJson() => System.Text.Json.JsonSerializer.Serialize(new
     {
         total = 1,
@@ -199,17 +219,215 @@ public sealed class SimulatorSession : IDisposable
             }) ?? new SimConfig();
     }
 
-    /// <summary>UI 单选：把当前唯一这台 PLC 的协议换成 key，其它协议一律不启动。</summary>
-    public SimResult SelectProtocol(string key)
+    /// <summary>UI/MCP 单选：把当前唯一这台 PLC 的协议换成 key，并同步适配对应协议的原生地址体系。</summary>
+    public SimResult SelectProtocol(string key, int? port = null, string? bindIp = null, bool applyProfile = true)
     {
         var row = _rows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
         if (row is null) return SimResult.Fail($"未知协议 {key}");
+        var protocolChanged = !string.Equals(Config.Primary, row.Key, StringComparison.OrdinalIgnoreCase)
+                              || !string.Equals(_device?.ProtocolKey, row.Key, StringComparison.OrdinalIgnoreCase);
+
+        if (port is > 0) row.Port = port.Value;
         Config.Primary = row.Key;
-        if (Config.Device is not null) Config.Device.Protocol = row.Key;
+        if (Config.Device is not null)
+        {
+            Config.Device.Protocol = row.Key;
+            Config.Device.Port = row.Port;
+            if (!string.IsNullOrWhiteSpace(bindIp)) Config.Device.BindIp = bindIp.Trim();
+        }
         if (_device is not null) _device.ProtocolKey = row.Key;
+        if (applyProfile && protocolChanged) ApplyProtocolProfile(row.Key);
         foreach (var r in _rows) r.Enabled = string.Equals(r.Key, row.Key, StringComparison.OrdinalIgnoreCase);
-        Emit($"当前 PLC 协议 = {row.Key}（单选；点「启动」生效，只监听 :{row.Port}）");
-        return SimResult.Success($"当前 PLC 协议 = {row.Key}");
+
+        var ip = Config.Device?.BindIp ?? "0.0.0.0";
+        Emit($"当前 PLC 协议 = {row.Key}（单选；点「启动」生效，只监听 {ip}:{row.Port}）");
+        return SimResult.Success($"当前 PLC 协议 = {row.Key} ({ip}:{row.Port})");
+    }
+
+    /// <summary>按协议族把 Device 地址区、模板与默认点位切换为该协议的原生地址体系。</summary>
+    public void ApplyProtocolProfile(string protocolKey)
+    {
+        if (Config.Device is null || _device is null) return;
+        var def = AdapterFactory.FindDefinition(protocolKey);
+        var k = protocolKey.ToLowerInvariant();
+
+        Dictionary<string, int> areas;
+        string defaultArea;
+        string template;
+        int scale;
+        WordByteOrder order;
+        Dictionary<string, string> pointMap;
+
+        if (k.Contains("siemens-s7") || k.Contains("siemens-ppi"))
+        {
+            defaultArea = "DB1";
+            template = "DB1.DBW{0}";
+            scale = 2;
+            order = WordByteOrder.BigEndian;
+            areas = new() { ["DB1"] = 8192, ["M"] = 1024, ["I"] = 256, ["Q"] = 256 };
+            pointMap = new()
+            {
+                ["HeartbeatFromPc"] = "DB1.DBW0",
+                ["HeartbeatFromPlc"] = "DB1.DBW42",
+                ["HeartbeatFromPlcDim"] = "DB1.DBW26",
+                ["TriggerInv"] = "DB1.DBW6020",
+                ["TriggerDim"] = "DB1.DBW12",
+                ["ResultInv"] = "DB1.DBW2",
+                ["ResultDim"] = "DB1.DBW4",
+                ["HoldInv"] = "DB1.DBW40",
+                ["HoldDim"] = "DB1.DBW24",
+                ["ProductCodeInv"] = "DB1.DBW130",
+                ["ProductCodeDim"] = "DB1.DBW200",
+                ["ProductCodeMark"] = "DB1.DBW270",
+                ["DoorBit"] = "M100.5"
+            };
+        }
+        else if (k.Contains("modbus") || k.Contains("xin-je") || k.Contains("memobus"))
+        {
+            defaultArea = "Holding";
+            template = "{0}";
+            scale = 1;
+            order = def?.Order ?? WordByteOrder.BigEndian;
+            areas = new() { ["Holding"] = 8192, ["Coil"] = 1024 };
+            pointMap = new()
+            {
+                ["HeartbeatFromPc"] = "3000",
+                ["HeartbeatFromPlc"] = "3021",
+                ["HeartbeatFromPlcDim"] = "4013",
+                ["TriggerInv"] = "3010",
+                ["TriggerDim"] = "4006",
+                ["ResultInv"] = "3001",
+                ["ResultDim"] = "4001",
+                ["HoldInv"] = "3020",
+                ["HoldDim"] = "4012",
+                ["ProductCodeInv"] = "3065",
+                ["ProductCodeDim"] = "4057",
+                ["ProductCodeMark"] = "5009",
+                ["DoorBit"] = "100.05"
+            };
+        }
+        else if (k.StartsWith("omron-"))
+        {
+            defaultArea = "DM";
+            template = "D{0}";
+            scale = 1;
+            order = def?.Order ?? WordByteOrder.BigEndian;
+            areas = new() { ["DM"] = 8192, ["CIO"] = 1024, ["WR"] = 512, ["HR"] = 512 };
+            pointMap = new()
+            {
+                ["HeartbeatFromPc"] = "D3000",
+                ["HeartbeatFromPlc"] = "D3021",
+                ["HeartbeatFromPlcDim"] = "D4013",
+                ["TriggerInv"] = "D3010",
+                ["TriggerDim"] = "D4006",
+                ["ResultInv"] = "D3001",
+                ["ResultDim"] = "D4001",
+                ["HoldInv"] = "D3020",
+                ["HoldDim"] = "D4012",
+                ["ProductCodeInv"] = "D3065",
+                ["ProductCodeDim"] = "D4057",
+                ["ProductCodeMark"] = "D5009",
+                ["DoorBit"] = "D100.05"
+            };
+        }
+        else
+        {
+            template = def?.AddressTemplate ?? "D{0}";
+            scale = def?.AddressScale ?? 1;
+            order = def?.Order ?? WordByteOrder.LittleEndian;
+            var sampleAddr = PlcAddress.Parse(def?.AddressExample ?? "D100");
+            defaultArea = sampleAddr.Area;
+            areas = new() { [defaultArea] = 8192 };
+            pointMap = new()
+            {
+                ["HeartbeatFromPc"] = string.Format(template, 3000 * scale),
+                ["HeartbeatFromPlc"] = string.Format(template, 3021 * scale),
+                ["HeartbeatFromPlcDim"] = string.Format(template, 4013 * scale),
+                ["TriggerInv"] = string.Format(template, 3010 * scale),
+                ["TriggerDim"] = string.Format(template, 4006 * scale),
+                ["ResultInv"] = string.Format(template, 3001 * scale),
+                ["ResultDim"] = string.Format(template, 4001 * scale),
+                ["HoldInv"] = string.Format(template, 3020 * scale),
+                ["HoldDim"] = string.Format(template, 4012 * scale),
+                ["ProductCodeInv"] = string.Format(template, 3065 * scale),
+                ["ProductCodeDim"] = string.Format(template, 4057 * scale),
+                ["ProductCodeMark"] = string.Format(template, 5009 * scale)
+            };
+        }
+
+        Config.Device.DefaultArea = defaultArea;
+        Config.Device.AddressTemplate = template;
+        Config.Device.AddressScale = scale;
+        Config.Device.Order = order;
+        Config.Device.Areas = areas;
+        Config.Device.PointMap = pointMap;
+
+        _device.DefaultArea = defaultArea;
+        _device.AddressTemplate = template;
+        _device.AddressScale = scale;
+        _device.Space.Order = order;
+        _device.Space.ResetAreas(areas);
+        _device.PointMap.Clear();
+        foreach (var (pt, addr) in pointMap)
+            _device.PointMap[pt] = PlcAddress.Parse(addr);
+    }
+
+    /// <summary>动态启用指定地址区或原生地址（如 DB10.DBW100 / DB10 / M10.3），并可选绑定逻辑别名。</summary>
+    public SimResult EnableAddress(string addressOrArea, string? alias = null, int words = 4096)
+    {
+        if (_device is null) return SimResult.Fail("当前处于兼容模式，无 Device 对象");
+        var raw = addressOrArea.Trim();
+        if (raw.Length == 0) return SimResult.Fail("地址不能为空");
+
+        var isBareArea = System.Text.RegularExpressions.Regex.IsMatch(raw, @"^(DB\d+|[A-Za-z]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string area;
+        int requiredWords = Math.Max(words, 16);
+        PlcAddress? parsed = null;
+
+        if (isBareArea)
+        {
+            area = raw.ToUpperInvariant();
+        }
+        else
+        {
+            parsed = PlcAddress.Parse(raw);
+            area = parsed.Area;
+            requiredWords = Math.Max(requiredWords, parsed.Offset + 128);
+        }
+
+        _device.Space.EnsureArea(area, requiredWords);
+        if (Config.Device is not null)
+        {
+            if (!Config.Device.Areas.TryGetValue(area, out var existing) || existing < requiredWords)
+                Config.Device.Areas[area] = requiredWords;
+        }
+
+        if (_device.Adapter is { IsStarted: true } adapter)
+            adapter.EnsureArea(isBareArea ? area : parsed!.Raw, requiredWords * 2);
+
+        if (parsed is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(alias))
+            {
+                var key = alias.Trim();
+                _device.PointMap[key] = parsed;
+                if (Config.Device is not null) Config.Device.PointMap[key] = parsed.Raw;
+            }
+            else if (!_device.PointMap.Values.Any(v => string.Equals(v.Raw, parsed.Raw, StringComparison.OrdinalIgnoreCase)))
+            {
+                var proto = _device.ProtocolKey;
+                if (!Config.WatchItemsByProtocol.TryGetValue(proto, out var watch))
+                {
+                    watch = new List<string>();
+                    Config.WatchItemsByProtocol[proto] = watch;
+                }
+                if (!watch.Contains(parsed.Raw, StringComparer.OrdinalIgnoreCase))
+                    watch.Add(parsed.Raw);
+            }
+        }
+
+        Emit($"已启用地址 {(isBareArea ? area : parsed!.Raw)}" + (string.IsNullOrWhiteSpace(alias) ? "" : $"（别名 {alias}）"));
+        return SimResult.Success(isBareArea ? area : parsed!.Raw);
     }
 
     public SimResult Start()
@@ -233,6 +451,7 @@ public sealed class SimulatorSession : IDisposable
                 {
                     Enabled = true,
                     Port = row.Port,
+                    BindIp = Config.Device?.BindIp,
                     WordCount = 6000,
                     AddressTemplate = template?.Template,
                     AddressScale = template?.Scale
@@ -241,7 +460,23 @@ public sealed class SimulatorSession : IDisposable
                 var result = adapter.Start();
                 row.Running = result.Ok;
                 row.Status = result.Ok ? "运行中" : $"失败: {result.Message}";
-                if (result.Ok) { _adapters.Add(adapter); adapter = null; }
+                if (result.Ok)
+                {
+                    if (_device is not null)
+                    {
+                        foreach (var area in _device.Space.Areas)
+                            adapter.EnsureArea(area, (_device.Space.AreaSizes.TryGetValue(area, out var w) ? w : 4096) * 2);
+                        foreach (var pt in _device.PointMap.Values)
+                            adapter.EnsureArea(pt.Raw);
+                    }
+                    foreach (var rule in Rules.All)
+                    {
+                        adapter.EnsureArea(rule.WatchAddress);
+                        adapter.EnsureArea(rule.WriteAddress);
+                    }
+                    _adapters.Add(adapter);
+                    adapter = null;
+                }
                 else { adapter.Log -= Emit; Emit($"启动失败 {row.Key}: {result.Message}"); }
             }
             catch (Exception ex)
@@ -266,7 +501,8 @@ public sealed class SimulatorSession : IDisposable
         _behavior = new BehaviorEngine(_memory, _adapters, Config.Behavior, Config.Primary, _device);
         _behavior.Paused = _behaviorPaused;
         _behavior.Log += Emit;
-        var message = $"已启动 1 台 PLC：{protocolKey} @ :{selected[0].Port}，场景 {_behavior.Scenario}";
+        var bindIp = _adapters[0].BindIp;
+        var message = $"已启动 1 台 PLC：{protocolKey} @ {bindIp}:{selected[0].Port}，场景 {_behavior.Scenario}";
         Emit(message);
         return SimResult.Success(message);
     }
@@ -320,6 +556,13 @@ public sealed class SimulatorSession : IDisposable
             path ??= ResolveConfigPath();
             foreach (var row in _rows)
                 Config.Protocols[row.Key] = new AdapterOptions { Enabled = row.Enabled, Port = row.Port, WordCount = 6000 };
+            if (Config.Device is not null)
+            {
+                var activeRow = _rows.FirstOrDefault(r => string.Equals(r.Key, Config.Device.Protocol, StringComparison.OrdinalIgnoreCase))
+                                ?? _rows.FirstOrDefault(r => r.Enabled);
+                if (activeRow is { Port: > 0 }) Config.Device.Port = activeRow.Port;
+            }
+            Config.Rules = Rules.ExportConfigs();
             var json = JsonSerializer.Serialize(Config, new JsonSerializerOptions
             {
                 WriteIndented = true,
@@ -396,13 +639,27 @@ public sealed class SimulatorSession : IDisposable
     }
     public void SetWord(int offset, ushort value) => Memory.Set(offset, value);
     public ushort GetWord(int offset) => Memory.Get(offset);
+
+    /// <summary>清零统一字镜像与当前 PLC 地址空间（含已映射点位的在线数据池）。</summary>
+    public void ResetMemory()
+    {
+        for (var i = 0; i < Memory.WordCount; i++) Memory.Set(i, 0);
+        _device?.Clear();
+        Emit("内存镜像与当前 PLC 地址空间已清零");
+    }
     public void PushProductCodes()
     {
         _behavior?.PushProductCodes();
     }
-    /// <summary>模拟上位机写触发：必须写进主协议的数据池，由同步循环回读到镜像，否则会被覆盖。</summary>
+    /// <summary>模拟上位机写触发：优先写当前 PLC 的 TriggerInv 映射点位，兼容旧配置兜底。</summary>
     public void ManualTrigger(ushort station = 1)
     {
+        if (_device is { Adapter.IsStarted: true } dev && dev.PointMap.TryGetValue("TriggerInv", out var triggerAddr))
+        {
+            dev.WriteWord("TriggerInv", station);
+            Emit($"手动触发：{triggerAddr.Raw} <- {station}（工位号 1-8）");
+            return;
+        }
         var primary = _adapters.FirstOrDefault(a => a.Key == Config.Primary) ?? _adapters.FirstOrDefault();
         if (primary is null) { Emit("手动触发失败：没有运行中的协议"); return; }
         var address = primary.NativeWordAddress(Config.Behavior.Points.TriggerInv);
@@ -417,5 +674,10 @@ public sealed class SimulatorSession : IDisposable
 
     private void Emit(string message) => Log?.Invoke($"{DateTime.Now:HH:mm:ss.fff} {message}");
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Rules.Dispose();
+        Comm.Dispose();
+        Stop();
+    }
 }

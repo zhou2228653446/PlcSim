@@ -11,6 +11,7 @@ public interface IPlcAdapter : IDisposable
     PlcProtocol Protocol { get; }
     string Key { get; }
     string DisplayName { get; }
+    string BindIp { get; }
     int Port { get; }
     int WordCount { get; }
     bool IsStarted { get; }
@@ -31,11 +32,20 @@ public interface IPlcAdapter : IDisposable
     SimResult Start();
     void Stop();
 
+    /// <summary>确保底层服务端支持指定的区或原生地址（例如 S7 按需添加 DB 块）。</summary>
+    void EnsureArea(string areaOrAddress, int byteLength = 4096);
+
     /// <summary>读虚拟服务端数据池原始字节。</summary>
     SimResult<byte[]> ReadRaw(string address, ushort length);
 
     /// <summary>写虚拟服务端数据池原始字节。</summary>
     SimResult WriteRaw(string address, byte[] data);
+
+    /// <summary>读虚拟服务端位地址。</summary>
+    SimResult<bool> ReadBool(string address);
+
+    /// <summary>写虚拟服务端位地址。</summary>
+    SimResult WriteBool(string address, bool value);
 
     event Action<string>? Log;
 }
@@ -65,25 +75,37 @@ public abstract class AdapterBase : IPlcAdapter
         string.Format(AddressTemplate, wordOffset * AddressScale);
     public abstract SimResult<byte[]> ReadRaw(string address, ushort length);
     public abstract SimResult WriteRaw(string address, byte[] data);
+    public virtual SimResult<bool> ReadBool(string address) => HslConvert.Value(Server.ReadBool(address));
+    public virtual SimResult WriteBool(string address, bool value) => HslConvert.Plain(Server.Write(address, value));
 
     public ushort LengthForWords(int wordCount) =>
         (ushort)(LengthUnit == ReadLengthUnit.Byte ? wordCount * 2 : wordCount);
 
+    public string BindIp => string.IsNullOrWhiteSpace(Options.BindIp) ? "0.0.0.0" : Options.BindIp.Trim();
     public int Port => Options.Port;
     public int WordCount => Options.WordCount;
     public bool IsStarted => Server.IsStarted;
+
+    public virtual void EnsureArea(string areaOrAddress, int byteLength = 4096) { }
 
     public virtual SimResult Start()
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(Options.BindIp)
+                && Options.BindIp.Trim() != "0.0.0.0")
+            {
+                if (!System.Net.IPAddress.TryParse(Options.BindIp.Trim(), out var ip))
+                    return SimResult.Fail($"{Key}: 无效的监听 IP '{Options.BindIp}'");
+                Server.LocalAddress = ip;
+            }
             Server.Port = Options.Port;
             Server.EnableWrite = true;
             Server.ActiveTimeSpan = TimeSpan.FromHours(24);
             Server.ServerStart();
             if (!Server.IsStarted)
-                return SimResult.Fail($"{Key}: 端口 {Options.Port} 启动失败（可能被占用）");
-            Emit($"启动 {DisplayName} @ 0.0.0.0:{Options.Port}，镜像 {Options.WordCount} 字，示例地址 {AddressExample}");
+                return SimResult.Fail($"{Key}: {BindIp}:{Options.Port} 启动失败（可能端口被占用或本机未配置该 IP）");
+            Emit($"启动 {DisplayName} @ {Server.LocalAddress}:{Options.Port}，镜像 {Options.WordCount} 字，示例地址 {AddressExample}");
             return SimResult.Success();
         }
         catch (Exception ex)

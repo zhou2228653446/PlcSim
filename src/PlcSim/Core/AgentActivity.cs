@@ -118,13 +118,17 @@ public static class AgentActivityLog
 
     public static string Classify(string tool) => tool switch
     {
-        "guide" or "plc_status" or "plc_list_protocols" or "plc_list_points" or "plc_get_script" or "plc_get_template" => "read",
-        "plc_write" or "plc_trigger" or "plc_reset_memory" => "write",
-        "plc_read" => "read",
+        "guide" or "plc_status" or "plc_list_protocols" or "plc_list_points" or "plc_list_devices"
+            or "plc_get_script" or "plc_get_template" or "plc_read" or "plc_device_read"
+            or "plc_list_rules" or "hsl_list_services" or "hsl_comm_messages" => "read",
+        "plc_write" or "plc_device_write" or "plc_trigger" or "plc_reset_memory"
+            or "hsl_comm_send" => "write",
         "plc_run_script" or "plc_stop_script" or "plc_save_script" => "script",
-        "plc_start" or "plc_stop" => "service",
-        "plc_set_scenario" or "plc_inject_fault" => "business",
-        "plc_set_template" or "plc_save_config" => "config",
+        "plc_select_protocol" or "plc_start" or "plc_stop"
+            or "hsl_comm_start" or "hsl_comm_stop" => "service",
+        "plc_set_scenario" or "plc_inject_fault"
+            or "plc_add_rule" or "plc_remove_rule" or "plc_clear_rules" => "business",
+        "plc_set_template" or "plc_save_config" or "plc_enable_address" => "config",
         _ => "other"
     };
 }

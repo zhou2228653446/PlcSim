@@ -66,6 +66,7 @@ public sealed class ScriptViewModel : INotifyPropertyChanged, IDisposable
     public string StatusText { get => _statusText; private set => Set(ref _statusText, value); }
     public string LineText { get => _lineText; private set => Set(ref _lineText, value); }
     public string ErrorText { get => _errorText; private set => Set(ref _errorText, value); }
+    public bool IsRunning => _engine.IsRunning;
     public string PathText => SimulatorSession.ResolveScriptPath();
 
     private void Run()
@@ -84,6 +85,7 @@ public sealed class ScriptViewModel : INotifyPropertyChanged, IDisposable
             ? $"第 {_engine.CurrentLine} 行"
             : (_engine.LastError.Length > 0 ? _engine.LastError : "");
         ErrorText = _engine.LastError;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsRunning)));
     }
 
     private void Emit(string message) => Log?.Invoke(message);

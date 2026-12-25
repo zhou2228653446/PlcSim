@@ -228,14 +228,32 @@ internal static class Program
             Console.WriteLine($"点位编辑 OK：TriggerInv -> D{editedOffset}；变量监视行数不受影响：{watchUnaffected}");
 
             // 配置持久化往返：写临时文件再读回，不触碰工程配置
+            var activeRow = vm.Protocols.First(r => r.Enabled);
+            var origPort = activeRow.Port;
+            activeRow.Port = 39600;
+            var portSyncedOk = vm.Config.Device is null || vm.Config.Device.Port == 39600;
+
+            vm.Rules.WatchAddress = "D3010";
+            vm.Rules.SelectedOperator = "==";
+            vm.Rules.TargetValueText = "5";
+            vm.Rules.WriteAddress = "D3001";
+            vm.Rules.WriteValueText = "88";
+            vm.Rules.AddCommand.Execute(null);
+            var ruleAddedOk = vm.Rules.Rows.Count >= 1;
+
+            vm.Comm.SelectedService = vm.Comm.Services.First(s => s.Key == "mqtt-broker");
+            vm.Comm.Port = 31883;
             var tempPath = Path.Combine(Path.GetTempPath(), "plcsim_addrtest.json");
             var saved = vm.SaveConfigTo(tempPath);
             var reloaded = SimulatorSession.LoadConfig(tempPath);
             var templateOk = reloaded.AddressTemplates.TryGetValue("siemens-s7", out var tpl)
                              && tpl.Template == "DB2.DBW{0}" && tpl.Scale == 2;
             var pointOk = reloaded.Behavior.Points.TriggerInv == 3500;
+            var commConfigOk = reloaded.Comm.Key == "mqtt-broker" && reloaded.Comm.Port == 31883;
+            var ruleConfigOk = reloaded.Rules.Any(r => r.WatchAddress == "D3010" && r.TargetValue == 5 && r.WriteAddress == "D3001" && r.WriteValue == 88);
+            activeRow.Port = origPort;
             if (File.Exists(tempPath)) File.Delete(tempPath);
-            Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk}");
+            Console.WriteLine($"配置往返 OK：保存={saved.Ok} 模板={templateOk} 点位={pointOk} 自由协议={commConfigOk} 端口同步={portSyncedOk} 规则={ruleConfigOk}");
 
             var deviceOk = vm.DevicePoints.Count >= 12
                            && vm.DevicePoints.All(r => r.DeviceKey == vm.DevicePoints[0].DeviceKey);
@@ -249,7 +267,7 @@ internal static class Program
             window.Close();
             AgentActivityLog.PathOverride = null;
             try { if (File.Exists(followPath)) File.Delete(followPath); } catch { /* ignore */ }
-            var passed = singleOk && editedOffset == 3500 && saved.Ok && templateOk && pointOk && followOk && deviceOk && watchOk && watchUnaffected;
+            var passed = singleOk && editedOffset == 3500 && saved.Ok && templateOk && pointOk && commConfigOk && portSyncedOk && ruleAddedOk && ruleConfigOk && followOk && deviceOk && watchOk && watchUnaffected;
             Console.WriteLine(passed ? "命令链路 + 协议单选 + 独立变量监视 + Agent 跟随 + 设备监视 OK" : "校验失败");
             return passed ? 0 : 1;
         }
